@@ -1840,6 +1840,9 @@ func processRunnerDrainsFastExitOutput(iteration: Int) async throws {
     let placeholder = CopilotQuotaProvider.CopilotQuotaSnapshot(unlimited: false, entitlement: 0, remaining: 0)
     #expect(CopilotQuotaProvider.snapshotUsedPercent(placeholder) == nil)
 
+    let freePremium = CopilotQuotaProvider.CopilotQuotaSnapshot(unlimited: false, entitlement: 0, remaining: 0, percentRemaining: 0)
+    #expect(CopilotQuotaProvider.snapshotUsedPercent(freePremium) == nil)
+
     let premium = CopilotQuotaProvider.CopilotQuotaSnapshot(
         unlimited: false, entitlement: 20000, remaining: 19333, percentRemaining: 96.6
     )
@@ -1980,19 +1983,23 @@ func processRunnerDrainsFastExitOutput(iteration: Int) async throws {
     #expect(items.contains(where: { $0.label == "Extra usage" && $0.value == "enabled" }))
 }
 
-@Test func mapCopilotFreeTierUsage() {
-    let response = CopilotQuotaProvider.CopilotUserResponse(
-        copilotPlan: "individual",
-        accessTypeSKU: "free_limited_copilot",
-        limitedUserResetDate: "2026-02-11",
-        monthlyQuotas: CopilotQuotaProvider.CopilotQuotaBuckets(chat: 500, completions: 4000),
-        limitedUserQuotas: CopilotQuotaProvider.CopilotQuotaBuckets(chat: 410, completions: 3600)
-    )
+@Test func mapCopilotFreeTierFromLiveShape() throws {
+    let json = """
+        {"copilot_plan":"individual","access_type_sku":"free_limited_copilot","quota_reset_date_utc":"2027-01-01T00:00:00.000Z","quota_snapshots":{
+        "chat":{"overage_count":0,"overage_permitted":false,"percent_remaining":91.0,"unlimited":false,"has_quota":true,"credits_used":0,"remaining":182,"entitlement":200},
+        "completions":{"overage_count":0,"overage_permitted":false,"percent_remaining":100.0,"unlimited":false,"has_quota":true,"credits_used":0,"remaining":2000,"entitlement":2000},
+        "premium_interactions":{"overage_count":0,"overage_permitted":false,"percent_remaining":0.0,"unlimited":false,"has_quota":false,"credits_used":0,"remaining":0,"entitlement":0}}}
+        """
+    let response = try JSONDecoder().decode(CopilotQuotaProvider.CopilotUserResponse.self, from: Data(json.utf8))
     let report = CopilotQuotaProvider.mapUsage(response)
     #expect(report.planTier == "Free")
-    #expect(report.windows.count == 2)
-    #expect(report.windows.first(where: { $0.label == CopilotQuotaLabels.chatWindowLabel })?.usedPercent == 18)
-    #expect(report.windows.first(where: { $0.label == CopilotQuotaLabels.completionsWindowLabel })?.usedPercent == 10)
+    #expect(report.windows.map(\.label) == [CopilotQuotaLabels.chatWindowLabel, CopilotQuotaLabels.completionsWindowLabel])
+    #expect(report.windows.map(\.usedPercent) == [9, 0])
+    #expect(report.windows.allSatisfy { $0.resetsAt == QuotaHelpers.parseRFC3339UTC("2027-01-01T00:00:00.000Z") })
+    #expect(report.notes.isEmpty == true)
+    #expect(report.rawMessage == nil)
+    let labels = report.windows.flatMap(CopilotQuotaLabels.displayItems).map(\.label)
+    #expect(labels.contains { $0.hasPrefix(QuotaHelpers.extraUsageLabel) } == false)
 }
 
 // MARK: - Usage-threshold alerts

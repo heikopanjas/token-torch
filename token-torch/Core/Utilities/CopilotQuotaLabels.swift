@@ -44,9 +44,13 @@ public enum CopilotQuotaLabels {
     /// All rows for one quota group, in display order.
     public static func displayItems(_ window: QuotaWindow) -> [QuotaNote] {
         var rows = metricItems(window)
-        if let note = overagePermittedNote(window) { rows.append(note) }
-        if let note = overageLimitNote(window) { rows.append(note) }
-        if let note = overageUsedNote(window) { rows.append(note) }
+        // Extra usage exists only for premium credits; the Free plan's chat and completions groups
+        // report `overage_permitted: false`, which would repeat "Extra usage: disabled" under each.
+        if window.label == Self.monthlyWindowLabel {
+            if let note = overagePermittedNote(window) { rows.append(note) }
+            if let note = overageLimitNote(window) { rows.append(note) }
+            if let note = overageUsedNote(window) { rows.append(note) }
+        }
         return rows
     }
 

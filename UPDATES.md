@@ -4,6 +4,16 @@ This file is the append-only log of project decisions and notable changes, maint
 
 <!-- {changelog} -->
 
+### 2026-12-05 (v5.14.5, copilot free no longer shows a full monthly window)
+
+- the free plan sends `premium_interactions` with `entitlement` 0, `remaining` 0 and `percent_remaining` 0.0; `snapshotUsedPercent` only skipped empty buckets without a percentage, so the menu showed `Monthly window` at 100% used with a dark red bar and the usage alert could fire
+- `snapshotUsedPercent` now skips every bucket with a zero entitlement, because a share of a zero cap means nothing; the zero entitlement is used instead of `has_quota` so empty buckets without that flag are caught too
+- `Extra usage`, `Extra usage limit` and `Extra usage used` show only under the monthly window; free reports `overage_permitted: false` on chat and completions, which repeated `disabled` under each group (user decision: hide extra usage on free)
+- removed the old free-tier path (`monthly_quotas`, `limited_user_quotas`, `limited_user_reset_date`, `CopilotQuotaBuckets`, `mapFreeTier`); a live free account now sends chat and completions as capped `quota_snapshots` buckets, so the fallback no longer runs (user decision)
+- `mapCopilotFreeTierFromLiveShape` replaces the old-format free test with the captured response shape
+- rationale: the downgrade to free showed a false limit warning and three identical extra usage rows
+- version bump: 5.14.4 to 5.14.5 (PATCH - display bug fix)
+
 ### 2026-11-19 19:29 (v5.14.4, extra usage rows match across providers)
 
 - codex now lists `Extra usage` before `Rate limit resets`, as claude already did; the codex balance became a note from `CodexQuotaProvider.extraUsageNote` instead of a credits row, because the menu draws the credits row after every note

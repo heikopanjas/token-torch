@@ -59,18 +59,6 @@ public enum CopilotQuotaProvider {
             }
         }
 
-        if windows.isEmpty,
-            let monthly = response.monthlyQuotas,
-            let limited = response.limitedUserQuotas
-        {
-            mapFreeTier(
-                monthly: monthly,
-                limited: limited,
-                resetAt: resetAt,
-                into: &windows
-            )
-        }
-
         report.windows = windows
 
         if windows.isEmpty == true {
@@ -95,10 +83,7 @@ public enum CopilotQuotaProvider {
         public let assignedDate: String?
         public let quotaResetDate: String?
         public let quotaResetDateUTC: String?
-        public let limitedUserResetDate: String?
         public let quotaSnapshots: [String: CopilotQuotaSnapshot]?
-        public let monthlyQuotas: CopilotQuotaBuckets?
-        public let limitedUserQuotas: CopilotQuotaBuckets?
 
         enum CodingKeys: String, CodingKey {
             case copilotPlan = "copilot_plan"
@@ -106,10 +91,7 @@ public enum CopilotQuotaProvider {
             case assignedDate = "assigned_date"
             case quotaResetDate = "quota_reset_date"
             case quotaResetDateUTC = "quota_reset_date_utc"
-            case limitedUserResetDate = "limited_user_reset_date"
             case quotaSnapshots = "quota_snapshots"
-            case monthlyQuotas = "monthly_quotas"
-            case limitedUserQuotas = "limited_user_quotas"
         }
 
         public init(
@@ -118,20 +100,14 @@ public enum CopilotQuotaProvider {
             assignedDate: String? = nil,
             quotaResetDate: String? = nil,
             quotaResetDateUTC: String? = nil,
-            limitedUserResetDate: String? = nil,
-            quotaSnapshots: [String: CopilotQuotaSnapshot]? = nil,
-            monthlyQuotas: CopilotQuotaBuckets? = nil,
-            limitedUserQuotas: CopilotQuotaBuckets? = nil
+            quotaSnapshots: [String: CopilotQuotaSnapshot]? = nil
         ) {
             self.copilotPlan = copilotPlan
             self.accessTypeSKU = accessTypeSKU
             self.assignedDate = assignedDate
             self.quotaResetDate = quotaResetDate
             self.quotaResetDateUTC = quotaResetDateUTC
-            self.limitedUserResetDate = limitedUserResetDate
             self.quotaSnapshots = quotaSnapshots
-            self.monthlyQuotas = monthlyQuotas
-            self.limitedUserQuotas = limitedUserQuotas
         }
     }
 
@@ -178,16 +154,6 @@ public enum CopilotQuotaProvider {
             self.overagePermitted = overagePermitted
             self.overageEntitlement = overageEntitlement
             self.creditsUsed = creditsUsed
-        }
-    }
-
-    public struct CopilotQuotaBuckets: Decodable, Sendable {
-        public let chat: Int?
-        public let completions: Int?
-
-        public init(chat: Int? = nil, completions: Int? = nil) {
-            self.chat = chat
-            self.completions = completions
         }
     }
 
@@ -242,9 +208,6 @@ public enum CopilotQuotaProvider {
 
     private static func parseResetDate(_ response: CopilotUserResponse) -> Date? {
         if let utc = response.quotaResetDateUTC.flatMap(QuotaHelpers.parseRFC3339UTC) { return utc }
-        if let date = response.limitedUserResetDate {
-            return QuotaHelpers.parseRFC3339UTC("\(date)T00:00:00Z")
-        }
         if let date = response.quotaResetDate {
             return QuotaHelpers.parseRFC3339UTC("\(date)T00:00:00Z")
         }
@@ -253,14 +216,14 @@ public enum CopilotQuotaProvider {
 
     static func snapshotUsedPercent(_ snapshot: CopilotQuotaSnapshot) -> Double? {
         guard snapshot.unlimited == false else { return nil }
-        let entitlement = snapshot.entitlement ?? 0
-        let remaining = snapshot.remaining ?? 0
-        if entitlement == 0, remaining == 0, snapshot.percentRemaining == nil { return nil }
+        // A zero entitlement is a placeholder with no cap, so it has no share to show. The Free plan's
+        // `premium_interactions` reports `percent_remaining` 0 here, which would otherwise read as 100% used.
+        guard snapshot.entitlement != 0 else { return nil }
         if let pctRemaining = snapshot.percentRemaining {
             return ((100 - pctRemaining) * 10).rounded() / 10
         }
-        guard entitlement > 0 else { return nil }
-        let used = entitlement - remaining
+        guard let entitlement = snapshot.entitlement else { return nil }
+        let used = entitlement - (snapshot.remaining ?? 0)
         return max(0, min(100, Double(used) / Double(entitlement) * 100))
     }
 
@@ -291,50 +254,5 @@ public enum CopilotQuotaProvider {
             case Self.premiumInteractionsKey: CopilotQuotaLabels.monthlyWindowLabel
             default: key.replacingOccurrences(of: "_", with: " ").capitalized
         }
-    }
-
-    private static func mapFreeTier(
-        monthly: CopilotQuotaBuckets,
-        limited: CopilotQuotaBuckets,
-        resetAt: Date?,
-        into windows: inout [QuotaWindow]
-    ) {
-        pushFreeWindow(
-            &windows,
-            label: CopilotQuotaLabels.chatWindowLabel,
-            limit: monthly.chat,
-            remaining: limited.chat,
-            resetAt: resetAt
-        )
-        pushFreeWindow(
-            &windows,
-            label: CopilotQuotaLabels.completionsWindowLabel,
-            limit: monthly.completions,
-            remaining: limited.completions,
-            resetAt: resetAt
-        )
-    }
-
-    private static func pushFreeWindow(
-        _ windows: inout [QuotaWindow],
-        label: String,
-        limit: Int?,
-        remaining: Int?,
-        resetAt: Date?
-    ) {
-        guard let limit, limit > 0, let remaining else { return }
-        let used = max(0, limit - remaining)
-        let usedPercent = max(0, min(100, Double(used) / Double(limit) * 100))
-        let percentRemaining = max(0, min(100, Double(remaining) / Double(limit) * 100))
-        windows.append(
-            QuotaWindow(
-                label: label,
-                usedPercent: usedPercent,
-                resetsAt: resetAt,
-                entitlement: limit,
-                remaining: remaining,
-                quotaRemaining: Double(remaining),
-                percentRemaining: percentRemaining
-            ))
     }
 }
