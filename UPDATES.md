@@ -4,6 +4,13 @@ This file is the append-only log of project decisions and notable changes, maint
 
 <!-- {changelog} -->
 
+### 2026-12-05 22:10 (v5.14.5, copilot rows group by quota)
+
+- a captioned window row adds `rowSpacing` below itself, so on copilot free the gap sat between `Chat (monthly)` and its own `Entitlement` row, while `Usage` touched the next window row
+- `MenuBuilder.appendCopilotGroup` now draws the window row with `groupedWithNext`, which drops that spacing, and puts `UsageMenuItemViews.groupSpacer()` with the same height before every group but the first
+- rationale: each window row and its unit rows should read as one group (user request)
+- no version bump: 5.14.5 is not tagged yet
+
 ### 2026-12-05 (v5.14.5, copilot free no longer shows a full monthly window)
 
 - the free plan sends `premium_interactions` with `entitlement` 0, `remaining` 0 and `percent_remaining` 0.0; `snapshotUsedPercent` only skipped empty buckets without a percentage, so the menu showed `Monthly window` at 100% used with a dark red bar and the usage alert could fire
