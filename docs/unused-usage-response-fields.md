@@ -7,6 +7,28 @@ Each section is a snapshot of one capture (`--capture-usage-responses docs`). Ad
 sections at the top, and leave older sections unchanged so the history shows when fields appeared or
 changed. Meanings are inferred from names and values, since none of these APIs are documented.
 
+## Capture 2026-12-05 20:44 UTC
+
+Token Torch 5.14.4. Account: Copilot Free, right after a downgrade from Individual Max. Only the Copilot
+response is recorded here. This capture was used to fix the Free plan's display and was not written to
+the sample files, so they still hold the 2026-10-04 capture.
+
+The Free plan arrives in `quota_snapshots`, not in the older `monthly_quotas` / `limited_user_quotas`
+buckets, which are absent. `chat` (200) and `completions` (2000) are capped buckets with
+`unlimited: false`. `premium_interactions` is an empty bucket: `entitlement` 0, `remaining` 0,
+`percent_remaining` 0.0 and `has_quota: false`. Token Torch skips any bucket with a zero entitlement.
+The Free buckets carry no `overage_entitlement`. `assigned_date` moved to the time of the downgrade.
+
+### Copilot — `GET /copilot_internal/user`
+
+| Field | Captured value | Likely meaning |
+| --- | --- | --- |
+| `quota_snapshots.*.has_quota` | `true` for `chat` and `completions`, `false` for `premium_interactions` | Whether the bucket applies to the account; Token Torch uses the zero `entitlement` instead |
+| `copilot_app_office_plugins_enabled` | `false` | New feature flag |
+| `cloud_sessions_enabled` | `false` | New feature flag; Free has no cloud sessions |
+| `cloud_session_storage_enabled` | `false` | Was `true` on Individual Max |
+| `can_upgrade_plan` | `true` | Upsell flag; was `false` on Individual Max |
+
 ## Capture 2026-10-31 15:25 UTC
 
 Token Torch 5.14.1. Accounts: Claude Ultra, ChatGPT Pro 100, Copilot Individual Max. This capture was used to

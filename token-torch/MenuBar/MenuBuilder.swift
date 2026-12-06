@@ -98,10 +98,12 @@ final class MenuBuilder {
                 }
                 else {
                     let windows = preferences.visibleWindows(provider: provider, quota: quota)
-                    for window in windows {
-                        appendWindowRow(to: menu, window: window, pricing: pricing)
+                    for (index, window) in windows.enumerated() {
                         if quota.provider == "Copilot" {
-                            appendCopilotDetails(to: menu, window: window)
+                            appendCopilotGroup(to: menu, window: window, pricing: pricing, isFirst: index == 0)
+                        }
+                        else {
+                            appendWindowRow(to: menu, window: window, pricing: pricing)
                         }
                     }
                     for note in preferences.visibleNotes(quota: quota) {
@@ -136,7 +138,7 @@ final class MenuBuilder {
 
     /// One window row, the same for every non-Cursor provider: percent (or dollar amounts), reset or expiry
     /// caption, and the usage bar.
-    private func appendWindowRow(to menu: NSMenu, window: QuotaWindow, pricing: DisplayPriceOptions) {
+    private func appendWindowRow(to menu: NSMenu, window: QuotaWindow, pricing: DisplayPriceOptions, groupedWithNext: Bool = false) {
         let caption =
             (window.label == QuotaWindowLabel.claudeCloudSessionCredit)
             ? window.resetsAt.map(MenuFormat.expiryCaption)
@@ -151,13 +153,20 @@ final class MenuBuilder {
                 label: window.label,
                 value: value,
                 caption: caption ?? MenuFormat.noResetCaption,
-                usedPercent: window.cappedUsedPercent
+                usedPercent: window.cappedUsedPercent,
+                groupedWithNext: groupedWithNext
             ))
     }
 
-    /// Copilot's unit rows under its window row (entitlement, usage and overage); the window row carries the bar.
-    private func appendCopilotDetails(to menu: NSMenu, window: QuotaWindow) {
-        for item in ReportLabels.copilotItems(window) {
+    /// One Copilot quota group: the window row (which carries the bar) and its unit rows (entitlement, usage,
+    /// extra usage) kept together, with the spacing between groups instead of under the window row.
+    private func appendCopilotGroup(to menu: NSMenu, window: QuotaWindow, pricing: DisplayPriceOptions, isFirst: Bool) {
+        let items = ReportLabels.copilotItems(window)
+        if isFirst == false {
+            menu.addItem(UsageMenuItemViews.groupSpacer())
+        }
+        self.appendWindowRow(to: menu, window: window, pricing: pricing, groupedWithNext: items.isEmpty == false)
+        for item in items {
             menu.addItem(UsageMenuItemViews.costRow(label: item.label, value: item.value))
         }
     }

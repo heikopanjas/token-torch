@@ -65,11 +65,14 @@ enum UsageMenuItemViews {
     }
 
     /// `usedPercent` draws a 2px usage bar under the row; pass it only for a percentage of a cap.
+    /// `groupedWithNext` drops the spacing below a captioned row because the rows that follow belong to it;
+    /// the caller then separates the whole group with `groupSpacer()`.
     static func costRow(
         label: String,
         value: String,
         caption: String? = nil,
-        usedPercent: Double? = nil
+        usedPercent: Double? = nil,
+        groupedWithNext: Bool = false
     ) -> NSMenuItem {
         twoColumnRow(
             label: label,
@@ -78,7 +81,8 @@ enum UsageMenuItemViews {
             font: MenuFormat.costRowBoldFont,
             height: 22,
             caption: caption,
-            usedPercent: usedPercent
+            usedPercent: usedPercent,
+            groupedWithNext: groupedWithNext
         )
     }
 
@@ -87,6 +91,11 @@ enum UsageMenuItemViews {
             view: NSView(frame: NSRect(x: 0, y: 0, width: MenuFormat.menuWidth, height: height)),
             height: height
         )
+    }
+
+    /// The spacing a captioned row adds below itself, as its own item between row groups.
+    static func groupSpacer() -> NSMenuItem {
+        return Self.menuSpacer(height: Self.rowSpacing)
     }
 
     static func grandTotalRow(value: String) -> NSMenuItem {
@@ -188,7 +197,8 @@ enum UsageMenuItemViews {
         font: NSFont,
         height: CGFloat,
         caption: String? = nil,
-        usedPercent: Double? = nil
+        usedPercent: Double? = nil,
+        groupedWithNext: Bool = false
     ) -> NSMenuItem {
         // Caption-less rows are kept compact (small symmetric padding) so the menu stays short when
         // many providers are enabled. A row WITH a caption renders it inside the same item with a
@@ -202,7 +212,8 @@ enum UsageMenuItemViews {
         // when the padding that row already reserves is not deep enough to clear it. A barely-used
         // pool gets no bar and no band, so that row keeps its bar-less geometry.
         let barPercent = usedPercent.flatMap { UsageBarMetrics.showsBar(forPercent: $0) ? $0 : nil }
-        let contentBottom = max(barPercent == nil ? 0 : Self.barBand, caption == nil ? topPad : rowSpacing)
+        let bottomPad = (caption == nil || groupedWithNext == true) ? topPad : Self.rowSpacing
+        let contentBottom = max(barPercent == nil ? 0 : Self.barBand, bottomPad)
         let captionField: NSTextField? = caption.map { text in
             let field = labelField(text, font: MenuFormat.captionFont, color: .secondaryLabelColor)
             field.lineBreakMode = .byTruncatingTail
