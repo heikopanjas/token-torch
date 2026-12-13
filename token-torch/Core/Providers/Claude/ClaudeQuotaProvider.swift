@@ -309,6 +309,7 @@ public enum ClaudeQuotaProvider {
         var report = SubscriptionQuotaReport.forProvider("Claude Code")
         report.planTier = PlanBranding.claude(subscriptionType: subscriptionType, rateLimitTier: rateLimitTier)
         report.planPrice = PlanBranding.claudePrice(subscriptionType: subscriptionType, rateLimitTier: rateLimitTier)
+        report.planPriceEURGross = PlanBranding.claudePriceEUR(subscriptionType: subscriptionType, rateLimitTier: rateLimitTier)
         var windows: [QuotaWindow] = []
         pushWindow(&windows, label: "5-hour window", window: response.fiveHour, skipIfEmpty: false)
         pushWindow(&windows, label: "7-day window", window: response.sevenDay, skipIfEmpty: false)

@@ -8,7 +8,7 @@ Credentials stay on your Mac. Token Torch reads vendor OAuth and Admin keys **re
 
 | Provider | Org billing (Admin API) | Personal subscription quota |
 | ---------- | ------------------------- | ---------------------------- |
-| **Anthropic** | Token usage + model costs from pricing docs | Claude Code rate limits and plan usage |
+| **Anthropic** | Billed costs per model from the Admin API cost report | Claude Code rate limits and plan usage |
 | **OpenAI** | Completions usage + native billed costs aggregated by model | Codex / ChatGPT subscription limits |
 | **Cursor** | Not available | Plan usage (Auto, API, total meters) |
 | **GitHub Copilot** | Not available | AI Credits and monthly quotas via fine-grained PAT |
@@ -16,6 +16,8 @@ Credentials stay on your Mac. Token Torch reads vendor OAuth and Admin keys **re
 Org-wide usage is the default in Settings. Scope Anthropic org billing to a workspace or OpenAI org billing to a project from the provider settings tabs.
 
 Display currency (USD/EUR), VAT deduction, provider order, and enable/disable are configured in **Settings → General**.
+
+Plan prices in EUR are the vendors' own euro list prices with VAT included, as on their German pricing pages (for example Claude Ultra €214.20 and ChatGPT Plus €23), not converted dollar prices. With **Automatically deduct VAT** on they show net. VAT is only deducted in EUR: US prices exclude tax, so with USD selected the checkbox is disabled and no dollar amount is reduced. Copilot bills in dollars only, so its price is converted. Anthropic org costs come from Anthropic's daily cost report, so today's costs can lag until the UTC day ends.
 
 ## Requirements
 

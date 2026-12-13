@@ -67,14 +67,6 @@ public struct OrgUsageReport: Codable, Sendable, Equatable {
     }
 }
 
-public struct AnthropicUsageResponse: Sendable, Equatable {
-    public let rows: [OrgUsageRow]
-
-    public init(rows: [OrgUsageRow]) {
-        self.rows = rows
-    }
-}
-
 public struct AnthropicDataResidency: Decodable, Sendable, Equatable {
     public let allowedInferenceGeos: AllowedGeos
     public let defaultInferenceGeo: String
@@ -191,86 +183,4 @@ public enum ScopeFilter {
 
 public enum Pricing {
     public static let usdToEUR = 0.8546
-
-    public struct ModelPricing: Sendable {
-        public let inputPerMTok: Double
-        public let outputPerMTok: Double
-        public let cacheWritePerMTok: Double
-        public let cacheReadPerMTok: Double
-
-        public func calculateCostEUR(
-            input: UInt64, output: UInt64, cacheCreation: UInt64, cacheRead: UInt64
-        ) -> Double {
-            let inputCost = Double(input) / 1_000_000.0 * inputPerMTok
-            let outputCost = Double(output) / 1_000_000.0 * outputPerMTok
-            let cacheWrite = Double(cacheCreation) / 1_000_000.0 * cacheWritePerMTok
-            let cacheReadCost = Double(cacheRead) / 1_000_000.0 * cacheReadPerMTok
-            return (inputCost + outputCost + cacheWrite + cacheReadCost) * Pricing.usdToEUR
-        }
-    }
-
-    public static func fallbackPricingMap() -> [String: ModelPricing] {
-        [
-            "opus": ModelPricing(inputPerMTok: 5, outputPerMTok: 25, cacheWritePerMTok: 6.25, cacheReadPerMTok: 0.5),
-            "opus-legacy": ModelPricing(inputPerMTok: 15, outputPerMTok: 75, cacheWritePerMTok: 18.75, cacheReadPerMTok: 1.5),
-            "sonnet": ModelPricing(inputPerMTok: 3, outputPerMTok: 15, cacheWritePerMTok: 3.75, cacheReadPerMTok: 0.3),
-            "haiku-4.5": ModelPricing(inputPerMTok: 1, outputPerMTok: 5, cacheWritePerMTok: 1.25, cacheReadPerMTok: 0.1),
-            "haiku-3.5": ModelPricing(inputPerMTok: 0.8, outputPerMTok: 4, cacheWritePerMTok: 1.0, cacheReadPerMTok: 0.08)
-        ]
-    }
-
-    public static func resolveModelPricing(for modelName: String, map: [String: ModelPricing]) -> ModelPricing {
-        let lower = modelName.lowercased()
-        if let exact = map[lower] { return exact }
-        if lower.contains("opus") {
-            let legacy = lower.contains("opus-4-1") || lower.contains("opus-4.1") || lower.contains("opus-4-20") || lower.contains("opus-3")
-            return map[legacy ? "opus-legacy" : "opus"] ?? modelPricing(for: modelName)
-        }
-        if lower.contains("sonnet"), let tier = map["sonnet"] { return tier }
-        if lower.contains("haiku") {
-            if lower.contains("3.5") || lower.contains("3-5"), let tier = map["haiku-3.5"] { return tier }
-            if let tier = map["haiku-4.5"] { return tier }
-        }
-        return map["sonnet"] ?? modelPricing(for: modelName)
-    }
-
-    public static func modelPricing(for modelID: String) -> ModelPricing {
-        let lower = modelID.lowercased()
-        if lower.contains("opus") {
-            if lower.contains("opus-4-1") || lower.contains("opus-4-20") || lower.contains("opus-3") {
-                return ModelPricing(inputPerMTok: 15, outputPerMTok: 75, cacheWritePerMTok: 18.75, cacheReadPerMTok: 1.5)
-            }
-            return ModelPricing(inputPerMTok: 5, outputPerMTok: 25, cacheWritePerMTok: 6.25, cacheReadPerMTok: 0.5)
-        }
-        if lower.contains("haiku") {
-            if lower.contains("3-5") || lower.contains("3.5") {
-                return ModelPricing(inputPerMTok: 0.8, outputPerMTok: 4, cacheWritePerMTok: 1.0, cacheReadPerMTok: 0.08)
-            }
-            return ModelPricing(inputPerMTok: 1, outputPerMTok: 5, cacheWritePerMTok: 1.25, cacheReadPerMTok: 0.1)
-        }
-        return ModelPricing(inputPerMTok: 3, outputPerMTok: 15, cacheWritePerMTok: 3.75, cacheReadPerMTok: 0.3)
-    }
-}
-
-public enum AnthropicPricing {
-    private static let pricingURL = URL(string: "https://docs.claude.com/en/docs/about-claude/pricing")!
-
-    public enum FetchResult: Sendable {
-        case success([String: Pricing.ModelPricing])
-        case fallbackWarning(String)
-    }
-
-    public static func fetchPricingMap(session: URLSession = .shared) async -> FetchResult {
-        do {
-            let (_, response) = try await session.data(from: pricingURL)
-            guard let http = response as? HTTPURLResponse, (200 ..< 300).contains(http.statusCode) else {
-                let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-                return .fallbackWarning("Failed to fetch pricing page: HTTP \(code)")
-            }
-            return .success(Pricing.fallbackPricingMap())
-        }
-        catch {
-            return .fallbackWarning(error.localizedDescription)
-        }
-    }
 }

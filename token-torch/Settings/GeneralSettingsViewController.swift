@@ -214,7 +214,7 @@ final class GeneralSettingsViewController: SettingsPaneViewController {
             currencyPopup.selectItem(at: index)
         }
         vatField.stringValue = formatVATRate(prefs.vatRatePercent)
-        deductVATToggle.state = prefs.automaticallyDeductVAT ? .on : .off
+        self.syncDeductVATToggle(prefs)
         rebuildIconPopupItems(selecting: prefs.menuBarIcon)
         orderItems = prefs.orderedSections()
         orderTable.reloadData()
@@ -271,6 +271,7 @@ final class GeneralSettingsViewController: SettingsPaneViewController {
         var prefs = ProviderPreferencesStore.shared.load()
         prefs.displayCurrency = currencies[index]
         ProviderPreferencesStore.shared.save(prefs)
+        self.syncDeductVATToggle(prefs)
         NotificationCenter.default.post(name: AppActions.tokenTorchDisplayChanged, object: nil)
     }
 
@@ -300,17 +301,19 @@ final class GeneralSettingsViewController: SettingsPaneViewController {
         let rateChanged = prefs.vatRatePercent != normalized
         guard rateChanged == true else { return }
         prefs.vatRatePercent = normalized
-        if normalized > 0 {
-            prefs.automaticallyDeductVAT = true
-            deductVATToggle.state = .on
-        }
-        else {
-            prefs.automaticallyDeductVAT = false
-            deductVATToggle.state = .off
-        }
+        prefs.automaticallyDeductVAT = normalized > 0
         ProviderPreferencesStore.shared.save(prefs)
+        self.syncDeductVATToggle(prefs)
         vatField.stringValue = formatVATRate(prefs.vatRatePercent)
         NotificationCenter.default.post(name: AppActions.tokenTorchDisplayChanged, object: nil)
+    }
+
+    /// USD amounts never include VAT, so the toggle is disabled and shown off while USD is selected. The stored
+    /// preference is kept and shows again when EUR is selected.
+    private func syncDeductVATToggle(_ prefs: ProviderPreferences) -> Void {
+        let allowed = prefs.displayCurrency.allowsVATDeduction
+        self.deductVATToggle.isEnabled = allowed
+        self.deductVATToggle.state = (allowed == true && prefs.automaticallyDeductVAT == true) ? .on : .off
     }
 
     private func formatVATRate(_ value: Double) -> String {

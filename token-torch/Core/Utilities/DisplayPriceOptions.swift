@@ -2,8 +2,9 @@ import Foundation
 
 /// Currency conversion plus optional VAT adjustment for menu/CLI price display.
 ///
-/// Source amounts from provider APIs are treated as gross (incl. VAT). When
-/// `automaticallyDeductVAT` is enabled, displayed values are divided by `1 + vatRatePercent/100`.
+/// Source amounts from provider APIs are treated as gross (incl. VAT). When `automaticallyDeductVAT` is enabled and
+/// the display currency allows it (EUR only, see `DisplayCurrency.allowsVATDeduction`), displayed values are divided
+/// by `1 + vatRatePercent/100`.
 public struct DisplayPriceOptions: Sendable, Equatable {
     public var currency: DisplayCurrency
     /// VAT percentage (e.g. 19 for 19%). Clamped to 0...100.
@@ -42,7 +43,8 @@ public struct DisplayPriceOptions: Sendable, Equatable {
     }
 
     public func amountForDisplay(grossAmount: Double) -> Double {
-        guard automaticallyDeductVAT, vatRatePercent > 0 else { return grossAmount }
+        guard self.currency.allowsVATDeduction == true else { return grossAmount }
+        guard self.automaticallyDeductVAT == true, self.vatRatePercent > 0 else { return grossAmount }
         return grossAmount / (1 + vatRatePercent / 100)
     }
 
@@ -64,11 +66,16 @@ public struct DisplayPriceOptions: Sendable, Equatable {
         formatConverted(amount: Double(cents) / 100.0, from: sourceCode, rate: rate)
     }
 
-    /// Formats a fixed monthly list price such as `$20/mo` with currency conversion and VAT.
-    public func formatPlanPrice(_ price: String) -> String {
+    /// Formats a monthly plan price. With EUR shown and a vendor euro price known, that VAT-inclusive price is used and
+    /// VAT deduction applies. Otherwise the USD list price such as `$20/mo` is converted; US list prices exclude tax,
+    /// so VAT is never deducted from them.
+    public func formatPlanPrice(_ price: String, eurGross: Double?) -> String {
+        if self.currency == .eur, let eurGross {
+            return "\(CurrencyConverter.format(amount: self.amountForDisplay(grossAmount: eurGross), code: DisplayCurrency.eur.code))/mo"
+        }
         guard price.hasSuffix("/mo") else { return price }
         let amountPart = price.dropLast(3).trimmingCharacters(in: CharacterSet(charactersIn: "$€£"))
         guard let amount = Double(amountPart) else { return price }
-        return "\(formatConverted(amount: amount, from: "USD"))/mo"
+        return "\(self.withoutVATDeduction.formatConverted(amount: amount, from: "USD"))/mo"
     }
 }

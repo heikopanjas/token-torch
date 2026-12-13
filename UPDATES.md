@@ -4,6 +4,24 @@ This file is the append-only log of project decisions and notable changes, maint
 
 <!-- {changelog} -->
 
+### 2026-12-13 15:00 (v5.14.6, vat deduction only for eur)
+
+- `DisplayCurrency.allowsVATDeduction` is true only for eur; `DisplayPriceOptions.amountForDisplay` checks it, so no usd amount (plan prices, credits, org costs, spend) has vat deducted anywhere in the app
+- the general tab disables the automatically deduct vat checkbox and shows it off while usd is selected; the stored preference is kept and returns when eur is selected
+- rationale: us prices exclude sales tax, so deducting vat from a usd amount understated it and the enabled checkbox suggested otherwise (user request)
+- no version bump: 5.14.6 is not tagged yet
+
+### 2026-12-13 (v5.14.6, anthropic org costs from cost_report, vendor euro plan prices)
+
+- price check on 2026-12-13: claude, chatgpt/codex and copilot plan prices are unchanged; cursor was renamed grok build on 2026-11-30 with new plans, but its plan name and price come from its api, so nothing changes there (user decision: leave cursor as is)
+- anthropic org costs now come from the admin api `cost_report` (billed usd per model, cents) instead of token counts times a hard-coded price table; the table predated the 5.x models (opus 5.5 $4/$20, sonnet 5.x $2/$10, haiku 5.5, fable and mythos, new cache multipliers, 1h cache writes at 2x) and overstated or understated every 5.x model
+- removed the `usage_report` call, `Pricing.modelPricing`, the unused fallback map and the dead `AnthropicPricing` fetch; token counts were never shown in the menu; both org providers now say "no billed costs in this period" when empty
+- rationale: billed costs stay correct through future price changes with no code update (user decision); the legacy `cost_report` was chosen over the beta analytics endpoint because it needs no beta header and fits the existing paging
+- plan prices in eur now use the vendors' own euro list prices from the german pricing pages, vat included: claude pro €21.42, max €107.10, ultra €214.20; chatgpt go €8, plus €23, pro 100 €103, pro 200 €229, pro 500 €510; copilot and cursor keep the converted usd price
+- usd list prices are no longer vat-deducted, because us prices exclude tax; before, ultra showed €170.92 (a converted $200) and €143.63 with 19% deduction instead of €214.20 and €180
+- rationale: the user's claude ultra plan read €170.92 while claude.com showed €214; vendor euro prices are set separately, not converted (user decision: official eur prices)
+- version bump: 5.14.5 to 5.14.6 (PATCH - corrects wrong cost and price figures)
+
 ### 2026-12-05 22:10 (v5.14.5, copilot rows group by quota)
 
 - a captioned window row adds `rowSpacing` below itself, so on copilot free the gap sat between `Chat (monthly)` and its own `Entitlement` row, while `Usage` touched the next window row

@@ -1,6 +1,6 @@
 # Token Torch — Development Guide
 
-Last updated: 2026-12-05 (Copilot window rows and their unit rows form one group, spaced between groups)
+Last updated: 2026-12-13 (VAT deduction applies to EUR only; Anthropic org costs from cost_report; vendor euro plan prices)
 
 This file provides comprehensive guidance to Claude Code and developers when working with this repository.
 
@@ -14,7 +14,7 @@ Run `/init-session` at the beginning of each new session, OR read this entire fi
 
 **Token Torch** is a macOS Swift application for monitoring **Anthropic** and **OpenAI** organization usage, plus **personal subscription quotas** for Claude Code, ChatGPT/Codex, Cursor, and GitHub Copilot. Anthropic uses `--list-workspaces` / `--workspace`; OpenAI uses `--list-projects` / `--project` (or `default` for null scope). Org-wide usage is the default when no scope flag is set.
 
-- **Anthropic**: token usage from Admin API; costs calculated from pricing docs.
+- **Anthropic**: billed costs per model from the Admin API `cost_report`.
 - **OpenAI**: completions token usage + native billed costs from `/organization/costs`, with input/output token cost line items aggregated into one model cost row.
 - **Personal subscriptions**: rate limits and plan usage from reverse-engineered OAuth APIs (Claude/Codex/Cursor read local Keychain / auth files / Cursor SQLite on macOS) or GitHub Copilot via fine-grained PAT (Account: **Copilot requests**). Configured and viewed in the menu bar app only.
 
@@ -191,7 +191,7 @@ VERSION                    # Release version source of truth
 
 ### Key Core modules (`token-torch/Core/`)
 
-- `AnthropicOrgProvider` / `OpenAIOrgProvider` — Admin API usage, workspaces/projects, pagination
+- `AnthropicOrgProvider` / `OpenAIOrgProvider` — Admin API billed costs, workspaces/projects, pagination
 - `ClaudeQuotaProvider` / `CodexQuotaProvider` / `CursorQuotaProvider` / `CopilotQuotaProvider` — subscription quota APIs
 - `ClaudeCredentialRepair` — Claude Code repair path; checks credential files and vendor Keychain items through the shared security CLI reader, maps the imported source to `CLAUDE_CONFIG_DIR` (unset for the default profile), uses one `/bin/zsh` controlling-terminal PTY process for `claude -p "/usage"` solely to trigger credential refresh, attaches secret-safe diagnostics plus redacted command output to the in-memory repair failure for the copyable menu error, logs each attempt through `ClaudeRepairLog` when that log is on, and stores only the refreshed Token Torch-owned credential copy. Runs on manual Refresh always; automatic repair runs only when `ProviderPreferences.claudeAutomaticRepair` is enabled
 - `SecurityCLIReader` / `ProcessRunner` / `PseudoTerminalChildBootstrap` — exact vendor Keychain secret reads through hard-coded `/usr/bin/security` (pipe-backed); Claude repair uses `ProcessRunner.runInPseudoTerminal` (`openpty`, self-exec bootstrap with `POSIX_SPAWN_SETSID` + `TIOCSCTTY`, merged terminal output). Both paths share async timeout/cancellation, bounded output draining, and process-group cleanup. Claude account discovery remains a metadata-only Security.framework query.
@@ -203,15 +203,17 @@ VERSION                    # Release version source of truth
 - `KeychainReader` — Security.framework access for Token Torch-owned secrets, account-name enumeration (`genericPasswordAccounts(service:)`, attributes only with UI skipped), writes, exact deletes, and prefix reset; never reads vendor-owned secret data
 - `VendorCredentialImportSourceStore` — non-secret record of the vendor source each subscription credential was imported from (UserDefaults, `tokentorch.vendorImportSource.<provider>`); used by Claude repair. Advanced Keychain reset must clear both `VendorCredentialCache` and `VendorCredentialImportSourceStore` so the following interactive refresh truly re-imports vendor credentials.
 
-Anthropic usage requests pass `group_by[]=model&group_by[]=workspace_id` for per-model cost calculation.
+Anthropic cost requests pass `group_by[]=description&group_by[]=workspace_id` (see "Org costs (Anthropic)").
 
 ## Features
 
-### Dynamic Pricing (Anthropic)
+### Org costs (Anthropic)
 
-- Fetches current pricing from Anthropic documentation at startup (with fallback tiers)
-- Pattern-based model name matching (Opus current vs legacy, Sonnet, Haiku)
-- `USD_TO_EUR`: 0.8546 (ECB reference rate as of 2026-04-30)
+- `AnthropicOrgProvider.fetchOrgReport` reads billed USD from `GET /v1/organizations/cost_report` (`group_by[]=description&group_by[]=workspace_id`, daily buckets, `limit=31`), the same native-cost approach as OpenAI's `/organization/costs`. `amount` is a decimal string in **cents**.
+- `aggregateCosts` sums one row per `model`. Non-token costs (web search, code execution, sessions) have no model and keep their `description` as label. The workspace filter follows `ScopeFilter.fromCLIID`: nil is the whole org, `default` the null `workspace_id`, anything else an exact ID.
+- There is no price table and no `usage_report` call. Until 5.14.6 costs were estimated from token counts with hard-coded prices that predated the 5.x models (Opus 5.5 $4/$20, Sonnet 5.x $2/$10, Haiku 5.5 with its 100k prompt tier, Fable/Mythos, per-model cache multipliers, 1h cache writes at 2x), so every price change produced wrong totals. Do not reintroduce one. Token counts were never shown in the menu.
+- Cost data is daily, so today's UTC day can be incomplete, and Priority Tier costs are not included. The legacy `cost_report` is used rather than the beta `/v1/organizations/analytics/cost` (needs `anthropic-beta: analytics-usage-cost-2026-08-24`, range capped at 31 days); migrate there if `cost_report` is retired.
+- `Pricing.usdToEUR`: 0.8546 (ECB reference rate as of 2026-04-30)
 
 ### Cost Display
 
@@ -245,6 +247,8 @@ Codex `/wham/usage` windows are classified by `limit_window_seconds`: `18000` is
 
 Codex plan names (`PlanBranding.chatGPT`) use OpenAI's current price-based Pro names: `prolite` → **Pro 100**, `pro` → **Pro 200**, `promax` → **Pro 500** ($500/mo), and `self_serve_business_prolite` → **Business Premium** (per-seat, no list price). This mapping matches OpenUsage (commit `aeceecc`, 2026-10-02), which verified it against OpenAI's published plan names and the ChatGPT desktop app. Do not reintroduce the older "Pro Lite" / "Pro" names.
 
+Plan euro prices (`PlanBranding.claudePriceEUR` / `chatGPTPriceEUR`) are the German web pricing pages with 19% VAT included, not App Store prices (checked 2026-12-13): Claude Pro €21.42, Max €107.10, Ultra €214.20 (€18 / €90 / €180 net); ChatGPT Go €8, Plus €23, Pro 100 €103, Pro 200 €229, Pro 500 €510. Each vendor has one private `ListPrice` resolver shared by the USD and EUR functions, so a plan's two prices cannot diverge.
+
 Claude plan names (`PlanBranding.claude`) follow Anthropic's 2026-10-30 rename: **Max 5x** → **Max** ($100/mo), **Max 20x** → **Ultra** ($200/mo). Credentials issued before the rename still report `subscriptionType` `max` with a `rateLimitTier` such as `default_claude_max_20x`, so a private resolver maps `ultra` or a tier containing `ultra` / `20x` to Ultra and every other `max` to Max, shared by name and price. A `max` plan without a recognized tier shows "Max" with no price, because it can't be told apart from Ultra. This matches OpenUsage (commit `dd94b65`, 2026-10-31). Do not reintroduce the multiplier names. Verified Ultra accounts have no 5-hour limit; `/api/oauth/usage` then returns `five_hour` as null and the menu simply has no 5-hour row. Max and Ultra also include monthly API credits ($100 / $200), which no usage endpoint reports, so they are not shown. OpenAI changed no prices or plan names in October 2026, only Pro and Business Premium allowances, which arrive as percentages from `/wham/usage`.
 
 Copilot plan names (`PlanBranding.copilot`) can't come from `copilot_plan` alone. GitHub reports `individual` for both Free and Pro, so a private resolver shared by name and price reads `access_type_sku` for that code: `free_limited_copilot` is Free, `monthly_subscriber_quota` and `yearly_subscriber_quota` are Pro, `plus_monthly_subscriber_quota` and `plus_yearly_subscriber_quota` are Pro+, `max_monthly_subscriber_quota` is Max, and `free_educational_quota` is Student. `individual_pro` is Pro+ whatever its SKU, and `individual_max` is Max. `individual` with a missing or unknown SKU shows "Individual" with no price, because claiming Free would be a guess. Never infer the plan from `entitlement`: a Copilot Pro account has 1500 credits (2026-11-09), the figure at least one third-party tool reads as Pro+. Only `individual` + `monthly_subscriber_quota` (Pro) and `individual_max` (Max) were seen on real accounts here. The other SKUs and `individual_pro` come from third-party projects (onWatch, tinybar, agent-hud-open, hermes-resetwatch), and they disagree on `free_educational_quota` (CodexPlusPlus reads it as Pro). Yearly subscribers see the monthly list price, not their yearly charge.
@@ -277,7 +281,8 @@ Every menu row that states a **percentage of a cap** carries a 2px bar under it:
 - Default = `Locale.current.currency` mapped to USD/EUR (`.systemDefault`, USD fallback).
 - Menu bar: General tab popup, persisted in `ProviderPreferences.displayCurrency`; changing it posts `tokenTorchDisplayChanged` to rebuild the menu (no refetch).
 - Start at login: General tab **Start at login** checkbox; uses `SMAppService.mainApp` register/unregister (system-managed login item, not `ProviderPreferences`).
-- VAT / gross vs net: General tab **VAT rate (%)** and **Automatically deduct VAT** toggle, persisted as `ProviderPreferences.vatRatePercent` and `automaticallyDeductVAT`. Entering a positive rate saves on field blur (not just Enter), auto-enables deduction, and applies to plan list prices (`$20/mo`) via `DisplayPriceOptions.formatPlanPrice`. Other menu amounts use `DisplayPriceOptions` (vendor gross incl. VAT; deduct divides by `1 + rate/100`). Posts `tokenTorchDisplayChanged` and repopulates the cached menu immediately.
+- VAT / gross vs net: General tab **VAT rate (%)** and **Automatically deduct VAT** toggle, persisted as `ProviderPreferences.vatRatePercent` and `automaticallyDeductVAT`. Entering a positive rate saves on field blur (not just Enter) and auto-enables deduction. Menu amounts use `DisplayPriceOptions` (vendor gross incl. VAT; deduct divides by `1 + rate/100`). Deduction applies only when the display currency allows it (`DisplayCurrency.allowsVATDeduction`, EUR only): US prices exclude sales tax, so a USD amount is never reduced anywhere in the app. While USD is selected the checkbox is disabled and shown off; the stored `automaticallyDeductVAT` is kept and shows again on EUR. `DisplayPriceOptions.amountForDisplay` is the single place that enforces this. Posts `tokenTorchDisplayChanged` and repopulates the cached menu immediately.
+- Plan list prices (`DisplayPriceOptions.formatPlanPrice(_:eurGross:)`): with EUR shown and `SubscriptionQuotaReport.planPriceEURGross` set, the vendor's own euro price is used, and VAT deduction applies to it. Otherwise the USD list price is converted through `withoutVATDeduction`, because US list prices exclude tax. A euro price is never a conversion of the USD price: vendors set it themselves (Claude Ultra is $200 but €180 net, €214.20 with 19% VAT, while $200 converts to €170.92). Copilot (GitHub bills in USD only) and Cursor (price string from its API) have no euro price.
 - Menu bar icon: General tab **Menu bar icon** popup (`MenuBarIconProvider`: `<automatic>`, Anthropic, Claude Code, Codex, OpenAI, Cursor, Copilot); **`<automatic>`** uses the PDF for the first **enabled** row in the Providers table; persisted in `ProviderPreferences.menuBarIcon` (default Cursor); posts `tokenTorchDisplayChanged` to update the status item (including when provider order or enable state changes while that option is selected).
 - Source currencies fed to the converter: USD for Cursor / Anthropic org / OpenAI org; `extra_usage.currency` for Claude credits. Codex credits are a count and are never converted.
 

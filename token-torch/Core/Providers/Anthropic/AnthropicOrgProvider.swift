@@ -8,13 +8,13 @@ public enum AnthropicOrgProvider {
         adminKey: String,
         pageCallback: ((Int) -> Void)? = nil
     ) async throws -> [AnthropicWorkspace] {
-        let headers = anthropicHeaders(adminKey: adminKey)
+        let headers = Self.anthropicHeaders(adminKey: adminKey)
         var all: [AnthropicWorkspace] = []
-        let listURL = URL(string: "\(baseURL)/organizations/workspaces")!
+        let listURL = URL(string: "\(Self.baseURL)/organizations/workspaces")!
 
         typealias Page = CursorPage<AnthropicWorkspace>
 
-        try await client.paginateCursor(
+        try await Self.client.paginateCursor(
             baseURL: listURL,
             limit: 1000,
             cursorParam: "after_id",
@@ -28,109 +28,48 @@ public enum AnthropicOrgProvider {
         return all
     }
 
-    public static func fetchUsageResponse(
-        adminKey: String,
-        startDate: String,
-        endDate: String?,
-        workspaceID: String?,
-        pageCallback: ((Int) -> Void)? = nil
-    ) async throws -> AnthropicUsageResponse {
-        let startingAt = try DateRange.startToRFC3339(start: startDate)
-        var params = "starting_at=\(startingAt)&group_by[]=model&group_by[]=workspace_id"
-        if let endDate {
-            let endingAt = try DateRange.inclusiveEndToRFC3339(end: endDate)
-            params += "&ending_at=\(endingAt)"
+    /// One `cost_report` line item, grouped by `description` and `workspace_id`.
+    struct CostResult: Decodable {
+        /// Billed amount in US cents (the API sends a decimal string).
+        let amountCents: Double
+        let model: String?
+        let description: String?
+        let workspaceID: String?
+
+        enum CodingKeys: String, CodingKey {
+            case amountCents = "amount"
+            case model
+            case description
+            case workspaceID = "workspace_id"
         }
 
-        let baseURLString = "\(baseURL)/organizations/usage_report/messages?\(params)"
-        let headers = anthropicHeaders(adminKey: adminKey)
-
-        struct UsageResult: Decodable {
-            let model: String?
-            let workspaceID: String?
-            let uncachedInputTokens: UInt64
-            let outputTokens: UInt64
-            let cacheReadInputTokens: UInt64
-            let cacheCreation: CacheCreation?
-
-            enum CodingKeys: String, CodingKey {
-                case model
-                case workspaceID = "workspace_id"
-                case uncachedInputTokens = "uncached_input_tokens"
-                case outputTokens = "output_tokens"
-                case cacheReadInputTokens = "cache_read_input_tokens"
-                case cacheCreation = "cache_creation"
-            }
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            self.amountCents = try FlexibleDoubleDecoding.decode(from: container, forKey: .amountCents)
+            self.model = try container.decodeIfPresent(String.self, forKey: .model)
+            self.description = try container.decodeIfPresent(String.self, forKey: .description)
+            self.workspaceID = try container.decodeIfPresent(String.self, forKey: .workspaceID)
         }
-
-        struct CacheCreation: Decodable {
-            let ephemeral5mInputTokens: UInt64
-            let ephemeral1hInputTokens: UInt64
-
-            enum CodingKeys: String, CodingKey {
-                case ephemeral5mInputTokens = "ephemeral_5m_input_tokens"
-                case ephemeral1hInputTokens = "ephemeral_1h_input_tokens"
-            }
-        }
-
-        struct Bucket: Decodable {
-            let startingAt: String
-            let endingAt: String
-            let results: [UsageResult]
-
-            enum CodingKeys: String, CodingKey {
-                case startingAt = "starting_at"
-                case endingAt = "ending_at"
-                case results
-            }
-        }
-
-        struct Page: Decodable {
-            let data: [Bucket]
-            let hasMore: Bool
-            let nextPage: String?
-
-            enum CodingKeys: String, CodingKey {
-                case data
-                case hasMore = "has_more"
-                case nextPage = "next_page"
-            }
-        }
-
-        var rows: [OrgUsageRow] = []
-        try await client.paginateNextToken(
-            urlBuilder: { token in
-                return OrgPagination.appendPageToken(token, to: baseURLString)
-            },
-            headers: headers,
-            onPage: { (page: Page, _) in
-                for bucket in page.data {
-                    let period = "\(DateRange.rfc3339DatePart(bucket.startingAt)) to \(DateRange.rfc3339DatePart(bucket.endingAt))"
-                    for row in bucket.results {
-                        let cacheCreate = (row.cacheCreation?.ephemeral5mInputTokens ?? 0) + (row.cacheCreation?.ephemeral1hInputTokens ?? 0)
-                        let total = row.uncachedInputTokens + row.outputTokens + cacheCreate + row.cacheReadInputTokens
-                        rows.append(
-                            OrgUsageRow(
-                                timePeriod: period,
-                                model: row.model,
-                                workspaceID: row.workspaceID,
-                                inputTokens: row.uncachedInputTokens,
-                                outputTokens: row.outputTokens,
-                                cacheCreationTokens: cacheCreate,
-                                cacheReadTokens: row.cacheReadInputTokens,
-                                totalTokens: total
-                            ))
-                    }
-                }
-                return (page.hasMore, page.nextPage)
-            },
-            pageCallback: pageCallback
-        )
-
-        let filtered = filterUsageRows(rows, workspaceID: workspaceID)
-        return AnthropicUsageResponse(rows: filtered)
     }
 
+    struct CostBucket: Decodable {
+        let results: [CostResult]
+    }
+
+    struct CostPage: Decodable {
+        let data: [CostBucket]
+        let hasMore: Bool
+        let nextPage: String?
+
+        enum CodingKeys: String, CodingKey {
+            case data
+            case hasMore = "has_more"
+            case nextPage = "next_page"
+        }
+    }
+
+    /// Reads billed USD from the Admin API `cost_report`, one row per model. Non-token costs (web search, code
+    /// execution, sessions) carry no model and keep their description as label.
     public static func fetchOrgReport(
         adminKey: String,
         startDate: String,
@@ -140,65 +79,60 @@ public enum AnthropicOrgProvider {
     ) async throws -> OrgUsageReport {
         let scope = workspaceID ?? "organization"
         var report = OrgUsageReport(provider: "Anthropic", scopeLabel: scope, startDate: startDate, endDate: endDate)
-        let usage = try await fetchUsageResponse(
-            adminKey: adminKey,
-            startDate: startDate,
-            endDate: endDate,
-            workspaceID: workspaceID,
+
+        let startingAt = try DateRange.startToRFC3339(start: startDate)
+        var costURL = "\(Self.baseURL)/organizations/cost_report?starting_at=\(startingAt)&group_by[]=description&group_by[]=workspace_id&limit=31"
+        if let endDate {
+            let endingAt = try DateRange.inclusiveEndToRFC3339(end: endDate)
+            costURL += "&ending_at=\(endingAt)"
+        }
+
+        var results: [CostResult] = []
+        try await Self.client.paginateNextToken(
+            urlBuilder: { token in
+                return OrgPagination.appendPageToken(token, to: costURL)
+            },
+            headers: Self.anthropicHeaders(adminKey: adminKey),
+            onPage: { (page: CostPage, _) in
+                for bucket in page.data {
+                    results.append(contentsOf: bucket.results)
+                }
+                return (page.hasMore, page.nextPage)
+            },
             pageCallback: pageCallback
         )
 
-        var modelTotals: [String: (input: UInt64, output: UInt64, cacheCreate: UInt64, cacheRead: UInt64)] = [:]
-        for row in usage.rows {
-            let model = ScopeFilter.displayModel(row.model)
-            var entry = modelTotals[model] ?? (0, 0, 0, 0)
-            entry.input += row.inputTokens
-            entry.output += row.outputTokens
-            entry.cacheCreate += row.cacheCreationTokens
-            entry.cacheRead += row.cacheReadTokens
-            modelTotals[model] = entry
+        var grandUSD = 0.0
+        for (label, usd) in Self.aggregateCosts(results, workspaceID: workspaceID).sorted(by: { $0.value > $1.value }) {
+            grandUSD += usd
+            report.costRows.append(OrgCostRow.fromUSD(label: label, usd: usd))
         }
-
-        var grandEUR = 0.0
-        for (model, totals) in modelTotals.sorted(by: { $0.key < $1.key }) {
-            let pricing = Pricing.modelPricing(for: model)
-            let eur = pricing.calculateCostEUR(
-                input: totals.input,
-                output: totals.output,
-                cacheCreation: totals.cacheCreate,
-                cacheRead: totals.cacheRead
-            )
-            grandEUR += eur
-            report.usageRows.append(
-                OrgUsageRow(
-                    model: model == "unknown" ? nil : model,
-                    workspaceID: nil,
-                    inputTokens: totals.input,
-                    outputTokens: totals.output,
-                    cacheCreationTokens: totals.cacheCreate,
-                    cacheReadTokens: totals.cacheRead,
-                    totalTokens: totals.input + totals.output + totals.cacheCreate + totals.cacheRead
-                ))
-            report.costRows.append(OrgCostRow.fromEUR(label: model, eur: eur))
-        }
-        report.grandTotalEUR = grandEUR
-        report.grandTotalUSD = grandEUR / Pricing.usdToEUR
+        report.grandTotalUSD = grandUSD
+        report.grandTotalEUR = grandUSD * Pricing.usdToEUR
         return report
     }
 
+    /// Sums positive USD amounts per label (`model`, else `description`) for the requested workspace scope:
+    /// nil is the whole organization, `default` the default workspace (null `workspace_id`), anything else an exact ID.
+    static func aggregateCosts(_ results: [CostResult], workspaceID: String?) -> [String: Double] {
+        let filter = workspaceID.flatMap(ScopeFilter.fromCLIID)
+        var totals: [String: Double] = [:]
+        for result in results {
+            if workspaceID != nil {
+                guard result.workspaceID == filter else { continue }
+            }
+            let usd = result.amountCents / 100
+            guard usd > 0, let label = result.model ?? result.description else { continue }
+            totals[label, default: 0] += usd
+        }
+        return totals
+    }
+
     private static func anthropicHeaders(adminKey: String) -> [String: String] {
-        [
+        return [
             "x-api-key": adminKey,
             "anthropic-version": "2023-06-01",
             "Content-Type": "application/json"
         ]
-    }
-
-    private static func filterUsageRows(_ rows: [OrgUsageRow], workspaceID: String?) -> [OrgUsageRow] {
-        guard let workspaceID else { return rows }
-        if let filter = ScopeFilter.fromCLIID(workspaceID) {
-            return rows.filter { $0.workspaceID == filter }
-        }
-        return rows.filter { $0.workspaceID == nil }
     }
 }
