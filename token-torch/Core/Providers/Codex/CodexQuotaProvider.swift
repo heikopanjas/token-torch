@@ -178,6 +178,7 @@ public enum CodexQuotaProvider {
         var report = SubscriptionQuotaReport.forProvider("Codex")
         report.planTier = PlanBranding.chatGPT(response.planType)
         report.planPrice = PlanBranding.chatGPTPrice(response.planType)
+        report.planPriceEURGross = PlanBranding.chatGPTPriceEUR(response.planType)
 
         var windows: [QuotaWindow] = []
         if let rateLimit = response.rateLimit {

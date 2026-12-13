@@ -146,6 +146,8 @@ public struct SubscriptionQuotaReport: Codable, Sendable, Equatable {
     public var billingCycleStart: Date?
     public var billingCycleEnd: Date?
     public var planPrice: String?
+    /// The vendor's own monthly euro list price, VAT included, used instead of converting `planPrice` when EUR is shown.
+    public var planPriceEURGross: Double?
     public var includedAllowanceCents: UInt64?
     public var apiAllowance: DollarUsage?
     public var periodSpendCents: UInt64?
@@ -165,6 +167,7 @@ public struct SubscriptionQuotaReport: Codable, Sendable, Equatable {
         self.billingCycleStart = nil
         self.billingCycleEnd = nil
         self.planPrice = nil
+        self.planPriceEURGross = nil
         self.includedAllowanceCents = nil
         self.apiAllowance = nil
         self.periodSpendCents = nil

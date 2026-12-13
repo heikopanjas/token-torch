@@ -15,6 +15,15 @@ public enum DisplayCurrency: String, Codable, CaseIterable, Sendable {
 
     public var code: String { rawValue }
 
+    /// Whether VAT deduction applies to amounts shown in this currency. US prices exclude sales tax, so there is
+    /// nothing to deduct from a USD amount; only EUR prices include VAT.
+    public var allowsVATDeduction: Bool {
+        switch self {
+            case .usd: return false
+            case .eur: return true
+        }
+    }
+
     /// The user's locale currency mapped to a supported display currency, falling back to USD.
     public static var systemDefault: DisplayCurrency {
         guard let identifier = Locale.current.currency?.identifier else { return .usd }

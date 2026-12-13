@@ -230,11 +230,7 @@ final class MenuBuilder {
 
         let sorted = org.costRows.sorted { $0.costUSD > $1.costUSD }
         if sorted.isEmpty == true {
-            let empty =
-                org.provider == "OpenAI"
-                ? "No billed costs in this period."
-                : "No billable usage in this period."
-            menu.addItem(UsageMenuItemViews.caption(empty))
+            menu.addItem(UsageMenuItemViews.caption("No billed costs in this period."))
         }
         else {
             menu.addItem(UsageMenuItemViews.menuSpacer())

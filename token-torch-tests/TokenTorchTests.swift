@@ -448,17 +448,35 @@ func processRunnerDrainsFastExitOutput(iteration: Int) async throws {
     #expect(net.formatConverted(amount: 119, from: "EUR") == "€100.00")
 }
 
+@Test func displayPriceOptionsNeverDeductsVATFromUSDAmounts() {
+    #expect(DisplayCurrency.usd.allowsVATDeduction == false)
+    #expect(DisplayCurrency.eur.allowsVATDeduction == true)
+    let usd = DisplayPriceOptions(currency: .usd, vatRatePercent: 19, automaticallyDeductVAT: true)
+    #expect(usd.amountForDisplay(grossAmount: 119) == 119)
+    #expect(usd.formatConverted(amount: 119, from: "USD") == "$119.00")
+    #expect(usd.formatMinorUnits(11_900, from: "USD") == "$119.00")
+}
+
 @Test func displayPriceOptionsNormalizesVATRate() {
     #expect(DisplayPriceOptions.normalizeVATRate(-5) == 0)
     #expect(DisplayPriceOptions.normalizeVATRate(150) == 100)
     #expect(DisplayPriceOptions.normalizeVATRate(19.5) == 19.5)
 }
 
-@Test func displayPriceOptionsFormatsPlanPriceWithVAT() {
+@Test func displayPriceOptionsNeverDeductsVATFromUSDListPrices() {
     let net = DisplayPriceOptions(currency: .usd, vatRatePercent: 19, automaticallyDeductVAT: true)
-    #expect(net.formatPlanPrice("$119/mo") == "$100.00/mo")
+    #expect(net.formatPlanPrice("$200/mo", eurGross: 214.20) == "$200.00/mo")
     let gross = DisplayPriceOptions(currency: .usd, vatRatePercent: 19, automaticallyDeductVAT: false)
-    #expect(gross.formatPlanPrice("$20/mo") == "$20.00/mo")
+    #expect(gross.formatPlanPrice("$20/mo", eurGross: nil) == "$20.00/mo")
+}
+
+@Test func displayPriceOptionsUsesVendorEuroPlanPrice() {
+    let gross = DisplayPriceOptions(currency: .eur, vatRatePercent: 19, automaticallyDeductVAT: false)
+    #expect(gross.formatPlanPrice("$200/mo", eurGross: 214.20) == "€214.20/mo")
+    let net = DisplayPriceOptions(currency: .eur, vatRatePercent: 19, automaticallyDeductVAT: true)
+    #expect(net.formatPlanPrice("$200/mo", eurGross: 214.20) == "€180.00/mo")
+    // No vendor euro price (Copilot, Cursor): the net USD list price is converted and never VAT-deducted.
+    #expect(net.formatPlanPrice("$10/mo", eurGross: nil) == "€\(String(format: "%.2f", 10 * Pricing.usdToEUR))/mo")
 }
 
 @Test func providerPreferencesDecodesLegacyWithoutVATSettings() throws {
@@ -1788,6 +1806,50 @@ func processRunnerDrainsFastExitOutput(iteration: Int) async throws {
     #expect(PlanBranding.claudePrice(subscriptionType: "ultra", rateLimitTier: nil) == "$200/mo")
     #expect(PlanBranding.claudePrice(subscriptionType: "max", rateLimitTier: nil) == nil)
     #expect(PlanBranding.claudePrice(subscriptionType: "team", rateLimitTier: nil) == nil)
+}
+
+@Test func planBrandingMapsMonthlyEuroPrices() {
+    #expect(PlanBranding.chatGPTPriceEUR("go") == 8)
+    #expect(PlanBranding.chatGPTPriceEUR("plus") == 23)
+    #expect(PlanBranding.chatGPTPriceEUR("prolite") == 103)
+    #expect(PlanBranding.chatGPTPriceEUR("pro") == 229)
+    #expect(PlanBranding.chatGPTPriceEUR("promax") == 510)
+    #expect(PlanBranding.chatGPTPriceEUR("team") == nil)
+    #expect(PlanBranding.chatGPTPriceEUR(nil) == nil)
+
+    #expect(PlanBranding.claudePriceEUR(subscriptionType: "pro", rateLimitTier: nil) == 21.42)
+    #expect(PlanBranding.claudePriceEUR(subscriptionType: "max", rateLimitTier: "default_claude_max_5x") == 107.10)
+    #expect(PlanBranding.claudePriceEUR(subscriptionType: "max", rateLimitTier: "default_claude_max_20x") == 214.20)
+    #expect(PlanBranding.claudePriceEUR(subscriptionType: "ultra", rateLimitTier: nil) == 214.20)
+    #expect(PlanBranding.claudePriceEUR(subscriptionType: "max", rateLimitTier: nil) == nil)
+    #expect(PlanBranding.claudePriceEUR(subscriptionType: "team", rateLimitTier: nil) == nil)
+}
+
+@Test func anthropicCostReportAggregatesBilledCentsPerModel() throws {
+    let page = """
+        {"data":[{"starting_at":"2026-12-01T00:00:00Z","ending_at":"2026-12-02T00:00:00Z","results":[
+          {"amount":"1000","currency":"USD","model":"claude-opus-5-5","description":"Claude Opus 5.5 Usage - Input Tokens","cost_type":"tokens","token_type":"uncached_input_tokens","workspace_id":null},
+          {"amount":"2500.5","currency":"USD","model":"claude-opus-5-5","description":"Claude Opus 5.5 Usage - Output Tokens","cost_type":"tokens","token_type":"output_tokens","workspace_id":"wrkspc_a"},
+          {"amount":"40","currency":"USD","model":"claude-opus-5-5","description":"Claude Opus 5.5 Usage - Input Tokens","cost_type":"tokens","token_type":"cache_creation.ephemeral_1h_input_tokens","workspace_id":"wrkspc_a"},
+          {"amount":"300","currency":"USD","model":"claude-fable-5-2","description":"Claude Fable 5.2 Usage - Output Tokens","cost_type":"tokens","token_type":"output_tokens","workspace_id":"wrkspc_b"},
+          {"amount":"120","currency":"USD","model":null,"description":"Web Search Usage","cost_type":"web_search","token_type":null,"workspace_id":"wrkspc_a"},
+          {"amount":"0","currency":"USD","model":"claude-haiku-5-5","description":"Claude Haiku 5.5 Usage - Input Tokens","cost_type":"tokens","token_type":"uncached_input_tokens","workspace_id":null}
+        ]}],"has_more":false,"next_page":null}
+        """
+    let decoded = try JSONDecoder().decode(AnthropicOrgProvider.CostPage.self, from: Data(page.utf8))
+    let results = decoded.data.flatMap(\.results)
+
+    let organization = AnthropicOrgProvider.aggregateCosts(results, workspaceID: nil)
+    #expect(organization.count == 3)
+    #expect(abs((organization["claude-opus-5-5"] ?? 0) - 35.405) < 0.0001)
+    #expect(organization["claude-fable-5-2"] == 3)
+    #expect(organization["Web Search Usage"] == 1.2)
+
+    #expect(AnthropicOrgProvider.aggregateCosts(results, workspaceID: "default") == ["claude-opus-5-5": 10])
+    let workspace = AnthropicOrgProvider.aggregateCosts(results, workspaceID: "wrkspc_a")
+    #expect(abs((workspace["claude-opus-5-5"] ?? 0) - 25.405) < 0.0001)
+    #expect(workspace["Web Search Usage"] == 1.2)
+    #expect(workspace["claude-fable-5-2"] == nil)
 }
 
 @Test func githubPATValidationForCopilot() throws {

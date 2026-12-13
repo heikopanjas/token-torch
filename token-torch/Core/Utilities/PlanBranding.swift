@@ -46,24 +46,56 @@ public enum PlanBranding {
 
     /// ChatGPT `plan_type` code -> fixed monthly USD list price (or nil for free/per-seat/custom tiers).
     public static func chatGPTPrice(_ planType: String?) -> String? {
-        switch planType?.lowercased() {
-            case "go": return "$8/mo"
-            case "plus": return "$20/mo"
-            case "prolite": return "$100/mo"
-            case "pro": return "$200/mo"
-            case "promax": return "$500/mo"
-            default: return nil
-        }
+        return Self.chatGPTListPrice(planType)?.usdLabel
+    }
+
+    /// ChatGPT `plan_type` code -> OpenAI's monthly euro list price, VAT included (or nil).
+    public static func chatGPTPriceEUR(_ planType: String?) -> Double? {
+        return Self.chatGPTListPrice(planType)?.eurGross
     }
 
     /// Claude `subscriptionType` (+ optional `rateLimitTier`) -> fixed monthly USD list price (or nil). A `max` plan
     /// without a recognized tier has no price: it can't be told apart from a not yet migrated Ultra account.
     public static func claudePrice(subscriptionType: String?, rateLimitTier: String?) -> String? {
+        return Self.claudeListPrice(subscriptionType: subscriptionType, rateLimitTier: rateLimitTier)?.usdLabel
+    }
+
+    /// Claude `subscriptionType` (+ optional `rateLimitTier`) -> Anthropic's monthly euro list price, VAT included (or nil).
+    public static func claudePriceEUR(subscriptionType: String?, rateLimitTier: String?) -> Double? {
+        return Self.claudeListPrice(subscriptionType: subscriptionType, rateLimitTier: rateLimitTier)?.eurGross
+    }
+
+    /// A plan's monthly list prices. The USD price is the US list price, which excludes tax. The euro price is the
+    /// vendor's own price from its German web pricing page, 19% VAT included; it is not a conversion of the USD price
+    /// and differs from App Store prices.
+    private struct ListPrice {
+        let usd: Int
+        let eurGross: Double
+
+        var usdLabel: String {
+            return "$\(self.usd)/mo"
+        }
+    }
+
+    /// OpenAI euro prices: chatgpt.com/pricing for Germany, VAT included (checked 2026-12-13).
+    private static func chatGPTListPrice(_ planType: String?) -> ListPrice? {
+        switch planType?.lowercased() {
+            case "go": return ListPrice(usd: 8, eurGross: 8)
+            case "plus": return ListPrice(usd: 20, eurGross: 23)
+            case "prolite": return ListPrice(usd: 100, eurGross: 103)
+            case "pro": return ListPrice(usd: 200, eurGross: 229)
+            case "promax": return ListPrice(usd: 500, eurGross: 510)
+            default: return nil
+        }
+    }
+
+    /// Anthropic euro prices: claude.com/pricing for Germany, €18 / €90 / €180 net plus 19% VAT (checked 2026-12-13).
+    private static func claudeListPrice(subscriptionType: String?, rateLimitTier: String?) -> ListPrice? {
         let raw = subscriptionType?.lowercased()
         switch Self.claudeIndividualPlan(subscriptionType: raw, rateLimitTier: rateLimitTier) {
-            case .ultra: return "$200/mo"
-            case .max: return rateLimitTier?.lowercased().contains("5x") == true ? "$100/mo" : nil
-            case nil: return raw == "pro" ? "$20/mo" : nil
+            case .ultra: return ListPrice(usd: 200, eurGross: 214.20)
+            case .max: return rateLimitTier?.lowercased().contains("5x") == true ? ListPrice(usd: 100, eurGross: 107.10) : nil
+            case nil: return raw == "pro" ? ListPrice(usd: 20, eurGross: 21.42) : nil
         }
     }
 

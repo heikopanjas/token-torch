@@ -17,9 +17,9 @@ enum ReportLabels {
     /// Applies to every subscription (Cursor has a price; Claude/ChatGPT show just the tier).
     static func planSummary(_ quota: SubscriptionQuotaReport, pricing: DisplayPriceOptions) -> String? {
         switch (quota.planTier, quota.planPrice) {
-            case (.some(let tier), .some(let price)): "\(tier) · \(pricing.formatPlanPrice(price))"
+            case (.some(let tier), .some(let price)): "\(tier) · \(pricing.formatPlanPrice(price, eurGross: quota.planPriceEURGross))"
             case (.some(let tier), .none): tier
-            case (.none, .some(let price)): pricing.formatPlanPrice(price)
+            case (.none, .some(let price)): pricing.formatPlanPrice(price, eurGross: quota.planPriceEURGross)
             case (.none, .none): nil
         }
     }
