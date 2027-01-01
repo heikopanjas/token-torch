@@ -54,6 +54,8 @@ public struct OrgUsageReport: Codable, Sendable, Equatable {
     public var costRows: [OrgCostRow]
     public var grandTotalEUR: Double
     public var grandTotalUSD: Double
+    /// The vendor has no finished day to report in this period yet, so empty `costRows` do not mean zero costs.
+    public var isAwaitingFirstDay: Bool
 
     public init(provider: String, scopeLabel: String, startDate: String, endDate: String?) {
         self.provider = provider
@@ -64,6 +66,7 @@ public struct OrgUsageReport: Codable, Sendable, Equatable {
         self.costRows = []
         self.grandTotalEUR = 0
         self.grandTotalUSD = 0
+        self.isAwaitingFirstDay = false
     }
 }
 

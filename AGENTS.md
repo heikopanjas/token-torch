@@ -1,6 +1,6 @@
 # Token Torch — Development Guide
 
-Last updated: 2026-12-13 (VAT deduction applies to EUR only; Anthropic org costs from cost_report; vendor euro plan prices)
+Last updated: 2027-01-01 (Anthropic cost_report is skipped until the period has a finished UTC day)
 
 This file provides comprehensive guidance to Claude Code and developers when working with this repository.
 
@@ -212,7 +212,8 @@ Anthropic cost requests pass `group_by[]=description&group_by[]=workspace_id` (s
 - `AnthropicOrgProvider.fetchOrgReport` reads billed USD from `GET /v1/organizations/cost_report` (`group_by[]=description&group_by[]=workspace_id`, daily buckets, `limit=31`), the same native-cost approach as OpenAI's `/organization/costs`. `amount` is a decimal string in **cents**.
 - `aggregateCosts` sums one row per `model`. Non-token costs (web search, code execution, sessions) have no model and keep their `description` as label. The workspace filter follows `ScopeFilter.fromCLIID`: nil is the whole org, `default` the null `workspace_id`, anything else an exact ID.
 - There is no price table and no `usage_report` call. Until 5.14.6 costs were estimated from token counts with hard-coded prices that predated the 5.x models (Opus 5.5 $4/$20, Sonnet 5.x $2/$10, Haiku 5.5 with its 100k prompt tier, Fable/Mythos, per-model cache multipliers, 1h cache writes at 2x), so every price change produced wrong totals. Do not reintroduce one. Token counts were never shown in the menu.
-- Cost data is daily, so today's UTC day can be incomplete, and Priority Tier costs are not included. The legacy `cost_report` is used rather than the beta `/v1/organizations/analytics/cost` (needs `anthropic-beta: analytics-usage-cost-2026-08-24`, range capped at 31 days); migrate there if `cost_report` is retired.
+- `cost_report` covers finished UTC days only. It cuts a future `ending_at` back to the start of the current UTC day and answers 400 ("ending date must be later than starting date") when nothing is left, which happens on the first of every month; a later `ending_at` does not help. `fetchOrgReport` therefore sends no request until `DateRange.hasCompletedDay(since:now:)` is true, and sets `OrgUsageReport.isAwaitingFirstDay` so the menu says "Costs appear after the first UTC day ends." instead of claiming there are no costs. OpenAI's requests are unchanged.
+- Priority Tier costs are not included. The legacy `cost_report` is used rather than the beta `/v1/organizations/analytics/cost` (needs `anthropic-beta: analytics-usage-cost-2026-08-24`, range capped at 31 days); migrate there if `cost_report` is retired.
 - `Pricing.usdToEUR`: 0.8546 (ECB reference rate as of 2026-04-30)
 
 ### Cost Display

@@ -4,6 +4,14 @@ This file is the append-only log of project decisions and notable changes, maint
 
 <!-- {changelog} -->
 
+### 2027-01-01 (v5.14.7, anthropic org costs no longer fail on the first of the month)
+
+- on 2027-01-01 `cost_report` answered 400 "ending date must be later than starting date" for 2027-01-01 to 2027-02-01: the api cuts a future `ending_at` back to the start of the current utc day, so a period that starts today is empty
+- `AnthropicOrgProvider.fetchOrgReport` now returns without a request until `DateRange.hasCompletedDay(since:now:)` is true, and sets `OrgUsageReport.isAwaitingFirstDay`
+- the menu then shows "Costs appear after the first UTC day ends." instead of "No billed costs in this period.", because costs may exist but are not reported yet
+- rationale: no date range can return the current day from this endpoint, so a request on the first day can only fail; openai requests are unchanged
+- version bump: 5.14.6 to 5.14.7 (PATCH - bug fix; 5.14.6 is already tagged)
+
 ### 2026-12-13 15:00 (v5.14.6, vat deduction only for eur)
 
 - `DisplayCurrency.allowsVATDeduction` is true only for eur; `DisplayPriceOptions.amountForDisplay` checks it, so no usd amount (plan prices, credits, org costs, spend) has vat deducted anywhere in the app
