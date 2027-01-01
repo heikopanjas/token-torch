@@ -2,6 +2,7 @@ import Foundation
 import Synchronization
 
 /// Headless `--capture-usage-responses <directory>` mode: fetches each subscription usage endpoint
+/// (and Codex's reset credit list, which is requested only while resets are available)
 /// through the regular provider path and writes the raw response body, re-indented but otherwise
 /// unmodified, plus its response headers (minus `Set-Cookie`) to the reference file names used in
 /// `docs/`. Output contains account identifiers (email, user/account IDs) and must be scrubbed by hand
@@ -9,10 +10,16 @@ import Synchronization
 public enum UsageResponseCapture {
     public static let invocationArgument = "--capture-usage-responses"
 
+    private struct Endpoint: Sendable {
+        let url: URL
+        let baseName: String
+        /// False for a request the provider makes only in some account states; its absence is not a failure.
+        var isRequired = true
+    }
+
     private struct Target: Sendable {
         let provider: ProviderID
-        let usageURL: URL
-        let baseName: String
+        let endpoints: [Endpoint]
     }
 
     private struct RecordedResponse: Sendable {
@@ -21,35 +28,41 @@ public enum UsageResponseCapture {
     }
 
     private static let targets = [
-        Target(provider: .claude, usageURL: ClaudeQuotaProvider.usageURL, baseName: "claude-code-usage-response"),
-        Target(provider: .codex, usageURL: CodexQuotaProvider.usageURL, baseName: "codex-usage-response"),
-        Target(provider: .copilot, usageURL: CopilotQuotaProvider.usageURL, baseName: "copilot-usage-response")
+        Target(provider: .claude, endpoints: [Endpoint(url: ClaudeQuotaProvider.usageURL, baseName: "claude-code-usage-response")]),
+        Target(
+            provider: .codex,
+            endpoints: [
+                Endpoint(url: CodexQuotaProvider.usageURL, baseName: "codex-usage-response"),
+                Endpoint(url: CodexQuotaProvider.resetCreditsURL, baseName: "codex-reset-credits-response", isRequired: false)
+            ]
+        ),
+        Target(provider: .copilot, endpoints: [Endpoint(url: CopilotQuotaProvider.usageURL, baseName: "copilot-usage-response")])
     ]
 
     /// Session cookies are credentials, so they never reach the output even though the capture is unredacted.
     private static let excludedHeader = "set-cookie"
 
-    /// Keeps the last successful response received from one usage URL.
+    /// Keeps the last successful response received from each of the given URLs.
     private final class ResponseRecorder: Sendable {
-        private let usageURL: URL
-        private let response = Mutex<RecordedResponse?>(nil)
+        private let urls: Set<URL>
+        private let responses = Mutex<[URL: RecordedResponse]>([:])
 
-        init(usageURL: URL) {
-            self.usageURL = usageURL
+        init(urls: Set<URL>) {
+            self.urls = urls
         }
 
-        var recordedResponse: RecordedResponse? {
-            return self.response.withLock { $0 }
+        func recordedResponse(for url: URL) -> RecordedResponse? {
+            return self.responses.withLock { $0[url] }
         }
 
         func record(url: URL, statusCode: Int, headers: [String: String], body: Data) -> Void {
-            guard url == self.usageURL else {
+            guard self.urls.contains(url) == true else {
                 return
             }
             guard (200 ..< 300).contains(statusCode) == true else {
                 return
             }
-            self.response.withLock { $0 = RecordedResponse(headers: headers, body: body) }
+            self.responses.withLock { $0[url] = RecordedResponse(headers: headers, body: body) }
         }
     }
 
@@ -98,7 +111,7 @@ public enum UsageResponseCapture {
     }
 
     private static func capture(_ target: Target, into directory: URL, orchestrator: UsageOrchestrator) async throws -> [URL] {
-        let recorder = ResponseRecorder(usageURL: target.usageURL)
+        let recorder = ResponseRecorder(urls: Set(target.endpoints.map(\.url)))
         let report = await HTTPClient.$responseRecorder.withValue({ url, statusCode, headers, body in
             recorder.record(url: url, statusCode: statusCode, headers: headers, body: body)
         }) {
@@ -106,17 +119,19 @@ public enum UsageResponseCapture {
         }
         switch report {
             case .subscription:
-                guard let response = recorder.recordedResponse else {
-                    throw TokenTorchError.message("no response received from \(target.usageURL.absoluteString)")
+                var files: [URL] = []
+                for endpoint in target.endpoints {
+                    if let response = recorder.recordedResponse(for: endpoint.url) {
+                        files += try Self.write(response, baseName: endpoint.baseName, into: directory)
+                    }
+                    else if endpoint.isRequired == true {
+                        throw TokenTorchError.message("no response received from \(endpoint.url.absoluteString)")
+                    }
+                    else {
+                        print("\(target.provider.quotaDisplayName): no response recorded from \(endpoint.url.absoluteString) (optional)")
+                    }
                 }
-                let bodyFile = directory.appendingPathComponent("\(target.baseName).json")
-                try JSONPrettyPrinter.prettyPrinted(response.body).write(to: bodyFile, options: .atomic)
-                let headers = response.headers.filter { $0.key.lowercased() != Self.excludedHeader }
-                var headerData = try JSONSerialization.data(withJSONObject: headers, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
-                headerData.append(Data("\n".utf8))
-                let headersFile = directory.appendingPathComponent("\(target.baseName).headers.json")
-                try headerData.write(to: headersFile, options: .atomic)
-                return [bodyFile, headersFile]
+                return files
             case .needsAuthorization:
                 throw TokenTorchError.message("needs authorization; open Token Torch and choose Refresh once, then retry")
             case .error(_, _, let message, _, _):
@@ -124,6 +139,17 @@ public enum UsageResponseCapture {
             case .org:
                 throw TokenTorchError.message("unexpected org billing report")
         }
+    }
+
+    private static func write(_ response: RecordedResponse, baseName: String, into directory: URL) throws -> [URL] {
+        let bodyFile = directory.appendingPathComponent("\(baseName).json")
+        try JSONPrettyPrinter.prettyPrinted(response.body).write(to: bodyFile, options: .atomic)
+        let headers = response.headers.filter { $0.key.lowercased() != Self.excludedHeader }
+        var headerData = try JSONSerialization.data(withJSONObject: headers, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+        headerData.append(Data("\n".utf8))
+        let headersFile = directory.appendingPathComponent("\(baseName).headers.json")
+        try headerData.write(to: headersFile, options: .atomic)
+        return [bodyFile, headersFile]
     }
 
     private static func writeError(_ message: String) -> Void {

@@ -4,6 +4,25 @@ This file is the append-only log of project decisions and notable changes, maint
 
 <!-- {changelog} -->
 
+### 2027-01-01 11:45 (v5.15.0, fable-only resets and codex object fields)
+
+- claude's `Rate limit resets` row marks resets that refill only what fable used, e.g. `3 available (Fable only)` or `2 available (1 Fable only)`; it reads `gives_back_weekly`, the flag claude code uses, because `type` is `full` for both kinds
+- rationale: the live capture showed three fable resets that the row presented as if they cleared the whole weekly limit (user decision)
+- codex `spend_control.individual_limit` is an object on business and enterprise seats, but was decoded as a number, which failed the whole codex section; it is now a `Spend limit` window with percent, reset date, bar and usage alerts instead of a note
+- codex `rate_limit_reached_type` is also an object in openai's client, but was decoded as text, which would fail the section for any plan once a limit is reached; both shapes are now accepted and the known kinds have readable labels
+- the codex shapes come from openai's codex client and a published business response; they were not seen on a live account here
+- no version bump: 5.15.0 is not tagged yet
+
+### 2027-01-01 11:30 (v5.15.0, codex reset expiry and new api capture)
+
+- the codex `Rate limit resets` row now shows when the next reset expires, like claude's; the date comes from `GET /wham/rate-limit-reset-credits`, requested only while the usage response reports available resets
+- the request is optional (10 second timeout through the new `timeout` parameter of `HTTPClient.getJSON`); a failure or a differing count leaves the row without a caption, and the `/consume` endpoint is never called
+- not confirmed live: the account had 0 codex resets on 2027-01-01, so the response shape comes from openai's own codex client and its tests
+- `UsageResponseCapture` records several urls per provider and writes `codex-reset-credits-response.json` when that list was requested
+- `docs/unused-usage-response-fields.md` has a 2027-01-01 section: claude added precise percentages, `limits[].scope_key`, `meter` and reset grant details; codex is unchanged; copilot only flipped two feature flags
+- rationale: codex resets can lapse unnoticed, and the count alone gives no hint (user decision: reset expiry and recording the capture, no usage pace feature)
+- version bump: 5.14.7 to 5.15.0 (MINOR - new feature)
+
 ### 2027-01-01 (v5.14.7, anthropic org costs no longer fail on the first of the month)
 
 - on 2027-01-01 `cost_report` answered 400 "ending date must be later than starting date" for 2027-01-01 to 2027-02-01: the api cuts a future `ending_at` back to the start of the current utc day, so a period that starts today is empty

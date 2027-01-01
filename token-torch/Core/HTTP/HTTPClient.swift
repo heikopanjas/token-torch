@@ -177,8 +177,8 @@ public struct HTTPClient: Sendable {
         return http
     }
 
-    public func getJSON<T: Decodable>(url: URL, headers: [String: String] = [:]) async throws -> T {
-        let (data, http) = try await self.data(for: url, method: "GET", headers: headers)
+    public func getJSON<T: Decodable>(url: URL, headers: [String: String] = [:], timeout: TimeInterval? = nil) async throws -> T {
+        let (data, http) = try await self.data(for: url, method: "GET", headers: headers, timeout: timeout)
         return try QuotaHTTP.parseQuotaResponse(data: data, statusCode: http.statusCode, operation: "GET \(url.absoluteString)")
     }
 
@@ -186,9 +186,13 @@ public struct HTTPClient: Sendable {
         for url: URL,
         method: String = "GET",
         headers: [String: String] = [:],
-        body: Data? = nil
+        body: Data? = nil,
+        timeout: TimeInterval? = nil
     ) async throws -> (Data, HTTPURLResponse) {
         var request = URLRequest(url: url)
+        if let timeout {
+            request.timeoutInterval = timeout
+        }
         request.httpMethod = method
         request.httpBody = body
         for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }

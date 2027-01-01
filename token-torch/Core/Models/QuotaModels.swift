@@ -300,9 +300,13 @@ public enum QuotaHelpers {
     /// One-off rate-limit resets the user can spend (Claude `cedar_ember` grants, Codex reset credits),
     /// e.g. `3 available, 1 usable now`, with the soonest expiry as the note's `expiresAt`. nil when none are
     /// available. `usableNow` is shown only when positive: 0 just means no window currently has usage a reset would clear.
-    public static func rateLimitResetsNote(available: Int, usableNow: Int? = nil, expiresAt: Date? = nil) -> QuotaNote? {
+    /// `fableOnly` counts the resets that refill only what Fable used, which the value must say: `3 available (Fable only)`.
+    public static func rateLimitResetsNote(available: Int, usableNow: Int? = nil, fableOnly: Int = 0, expiresAt: Date? = nil) -> QuotaNote? {
         guard available > 0 else { return nil }
         var value = "\(available) available"
+        if fableOnly > 0 {
+            value += (fableOnly == available) ? " (Fable only)" : " (\(fableOnly) Fable only)"
+        }
         if let usableNow, usableNow > 0 {
             value += ", \(usableNow) usable now"
         }

@@ -7,6 +7,47 @@ Each section is a snapshot of one capture (`--capture-usage-responses docs`). Ad
 sections at the top, and leave older sections unchanged so the history shows when fields appeared or
 changed. Meanings are inferred from names and values, since none of these APIs are documented.
 
+## Capture 2027-01-01 10:28 UTC
+
+Token Torch 5.15.0 (development build). Accounts: Claude Ultra, ChatGPT Pro 100, Copilot Free. Not written to the
+sample files, so they still hold the 2026-10-04 capture.
+
+Codex returns the same fields as on 2026-10-04 and 2026-10-31. Its reset credits are down to
+`available_count` 0, so Token Torch did not request `GET /wham/rate-limit-reset-credits` and that response has
+not been captured yet. No response header names changed for any provider.
+
+### Claude Code — `GET /api/oauth/usage?cedar_ember=1`
+
+New since 2026-10-31:
+
+| Field | Captured value | Likely meaning |
+| --- | --- | --- |
+| `seven_day.utilization_precise`, `limits[].percent_precise` | `0.0` | The same percentages with decimals |
+| `limits[].scope_key` | `"fable"` on the `weekly_scoped` entry | Stable key for the scoped limit; sturdier than matching `scope.model.display_name` |
+| `meter` | `{show_from: 70, warning: 75, critical: 90}` | Percentages at which Claude's own usage meter appears and changes level |
+| `cedar_ember.grants[].type`, `unavailable_reason` | `"full"`, `null` | Kind of reset and why it can't be used. `type` is `full` even for Fable resets |
+| `extra_usage.credits_can_pay`, `next_step` | `"no"`, `"turn_on"` | Whether credits can pay right now, and the suggested next action |
+| `spend.spent`, `spend.newest_in_app_pack` | `null` | Unknown; possibly credits spent and the latest credit purchase |
+| `indicator`, `message_limit`, `usage_scopes`, `usage_credits_settings_path`, `maple_sundial` | `null` | New reserved fields or codename windows |
+
+Changed values:
+
+- `cedar_ember.grants` holds three grants again (`launch-2610-fable`, `-6mo`, `-12mo`), one reset each, valid until
+  2027-03-09. They clear only `seven_day_overage_included`, and their labels call them Fable resets. The Opus 5.5
+  grant also cleared `five_hour` and `seven_day`. Their new `gives_back_weekly: true` marks a Fable reset, and Token
+  Torch reads it since 5.15.0 ("3 available (Fable only)").
+- `iguana_necktie` is `null`: the cloud session credit expired on 2026-11-05.
+- `seven_day_breakdown` is `null`, with the weekly window at 0%.
+- `five_hour` is `null`, as expected on Ultra. `promo_credits` and `pace` are still `null`.
+
+Reported by other projects, not checked here: `pace` is filled only when the request adds `pace=1` (seen on
+claude.ai), and `seven_day_breakdown.rows[]` has a `percent_of_limit`.
+
+### Copilot — `GET /copilot_internal/user`
+
+Same fields as the Free capture of 2026-12-05. `cloud_sessions_enabled` and `copilot_app_office_plugins_enabled`
+changed from `false` to `true`.
+
 ## Capture 2026-12-05 20:44 UTC
 
 Token Torch 5.14.4. Account: Copilot Free, right after a downgrade from Individual Max. Only the Copilot

@@ -3,6 +3,12 @@ import Foundation
 public enum CodexQuotaProvider {
     private static let client = HTTPClient()
     static let usageURL = URL(string: "https://chatgpt.com/backend-api/wham/usage")!
+    /// Lists each reset credit with its expiry; the usage response carries only the count. Never call its
+    /// `/consume` sibling, which spends a credit.
+    static let resetCreditsURL = URL(string: "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits")!
+    /// The list only adds a caption, so a slow answer must not hold up the refresh.
+    private static let resetCreditsTimeout: TimeInterval = 10
+    private static let availableCreditStatus = "available"
     private static let fiveHourWindowSeconds: Int64 = 18_000
     private static let sevenDayWindowSeconds: Int64 = 604_800
 
@@ -31,7 +37,14 @@ public enum CodexQuotaProvider {
             headers["ChatGPT-Account-Id"] = accountID
         }
         let response: ChatGptUsageResponse = try await client.getJSON(url: Self.usageURL, headers: headers)
-        return mapUsage(response)
+        guard let availableCount = response.rateLimitResetCredits?.availableCount, availableCount > 0 else {
+            return Self.mapUsage(response)
+        }
+        // Optional detail: without it the row just has no expiry caption.
+        let resetCredits: ResetCreditList? = try? await Self.client.getJSON(
+            url: Self.resetCreditsURL, headers: headers, timeout: Self.resetCreditsTimeout
+        )
+        return Self.mapUsage(response, resetCredits: resetCredits)
     }
 
     public struct RateLimitWindow: Decodable {
@@ -72,9 +85,20 @@ public enum CodexQuotaProvider {
         }
     }
 
+    /// Monthly budget of a Business or Enterprise seat, which has no 5-hour or 7-day windows.
+    struct SpendLimit: Decodable {
+        let usedPercent: Double
+        let resetAt: Int64?
+
+        enum CodingKeys: String, CodingKey {
+            case usedPercent = "used_percent"
+            case resetAt = "reset_at"
+        }
+    }
+
     struct SpendControl: Decodable {
         let reached: Bool?
-        let individualLimit: Double?
+        let individualLimit: SpendLimit?
 
         enum CodingKeys: String, CodingKey {
             case reached
@@ -120,6 +144,28 @@ public enum CodexQuotaProvider {
         }
     }
 
+    struct ResetCredit: Decodable {
+        let status: String?
+        /// RFC 3339; null for a credit that does not expire.
+        let expiresAt: String?
+
+        enum CodingKeys: String, CodingKey {
+            case status
+            case expiresAt = "expires_at"
+        }
+    }
+
+    /// Response of `resetCreditsURL`.
+    public struct ResetCreditList: Decodable {
+        let availableCount: Int?
+        let credits: [ResetCredit]?
+
+        enum CodingKeys: String, CodingKey {
+            case availableCount = "available_count"
+            case credits
+        }
+    }
+
     enum BalanceValue: Decodable {
         case double(Double)
         case string(String)
@@ -155,7 +201,8 @@ public enum CodexQuotaProvider {
         let additionalRateLimits: [AdditionalRateLimit]?
         let credits: ChatGptCredits?
         let spendControl: SpendControl?
-        let rateLimitReachedType: String?
+        /// An object such as `{"type": "rate_limit_reached"}`; also accepts plain text like `primary`.
+        let rateLimitReachedType: JSONValue?
         let rateLimitResetCredits: RateLimitResetCredits?
         let promo: JSONValue?
         let modelUsage: [String: ModelAvailability]?
@@ -174,7 +221,9 @@ public enum CodexQuotaProvider {
         }
     }
 
-    public static func mapUsage(_ response: ChatGptUsageResponse) -> SubscriptionQuotaReport {
+    public static func mapUsage(
+        _ response: ChatGptUsageResponse, resetCredits: ResetCreditList? = nil, now: Date = Date()
+    ) -> SubscriptionQuotaReport {
         var report = SubscriptionQuotaReport.forProvider("Codex")
         report.planTier = PlanBranding.chatGPT(response.planType)
         report.planPrice = PlanBranding.chatGPTPrice(response.planType)
@@ -195,6 +244,15 @@ public enum CodexQuotaProvider {
                     review,
                     labels: (fiveHour: "Code review (5h)", sevenDay: "Code review (7d)")
                 )
+            )
+        }
+        if let limit = response.spendControl?.individualLimit {
+            QuotaHelpers.pushWindow(
+                &windows,
+                label: "Spend limit",
+                usedPercent: limit.usedPercent,
+                resetsAt: limit.resetAt.map(QuotaHelpers.parseUnixSecsUTC),
+                skipIfEmpty: false
             )
         }
         report.windows = windows
@@ -221,7 +279,7 @@ public enum CodexQuotaProvider {
         if response.rateLimit?.limitReached == true {
             notes.append(QuotaNote(label: "Limit reached", value: "yes"))
         }
-        if let type = response.rateLimitReachedType {
+        if let type = Self.reachedType(response.rateLimitReachedType) {
             notes.append(
                 QuotaNote(
                     label: "Rate limit type",
@@ -238,16 +296,17 @@ public enum CodexQuotaProvider {
         if response.spendControl?.reached == true {
             notes.append(QuotaNote(label: "Spend control reached", value: "yes"))
         }
-        if let limit = response.spendControl?.individualLimit {
-            notes.append(QuotaNote(label: "Spend limit", value: String(limit)))
-        }
         // Extra usage goes right before the resets, the same order as Claude.
         if let credits = response.credits, let note = Self.extraUsageNote(credits) {
             notes.append(note)
         }
-        if let resetCredits = response.rateLimitResetCredits,
-            let availableCount = resetCredits.availableCount,
-            let note = QuotaHelpers.rateLimitResetsNote(available: availableCount, usableNow: resetCredits.applicableAvailableCount)
+        if let summary = response.rateLimitResetCredits,
+            let availableCount = summary.availableCount,
+            let note = QuotaHelpers.rateLimitResetsNote(
+                available: availableCount,
+                usableNow: summary.applicableAvailableCount,
+                expiresAt: Self.soonestResetExpiry(resetCredits, availableCount: availableCount, now: now)
+            )
         {
             notes.append(note)
         }
@@ -272,6 +331,17 @@ public enum CodexQuotaProvider {
         }
         report.notes = notes
         return report
+    }
+
+    /// The next expiry among the unspent reset credits. A list whose count disagrees with the usage response is
+    /// ignored, because a credit was granted or spent between the two requests.
+    private static func soonestResetExpiry(_ list: ResetCreditList?, availableCount: Int, now: Date) -> Date? {
+        guard let list, list.availableCount == availableCount else { return nil }
+        return (list.credits ?? [])
+            .filter { $0.status == Self.availableCreditStatus }
+            .compactMap { $0.expiresAt.flatMap(QuotaHelpers.parseRFC3339UTC) }
+            .filter { $0 > now }
+            .min()
     }
 
     /// `credits.balance` is a credit count, shown as-is: the API gives no money value, and a fixed per-credit rate
@@ -310,6 +380,17 @@ public enum CodexQuotaProvider {
         }
     }
 
+    private static func reachedType(_ value: JSONValue?) -> String? {
+        switch value {
+            case .string(let text):
+                return text
+            case .object(let fields):
+                return Self.reachedType(fields["type"])
+            default:
+                return nil
+        }
+    }
+
     private static func friendlyReachedType(_ type: String, rateLimit: RateLimitPair?) -> String {
         switch type {
             case "primary":
@@ -322,8 +403,14 @@ public enum CodexQuotaProvider {
                     window: rateLimit?.secondaryWindow,
                     fallbackKind: .sevenDay
                 )
+            case "rate_limit_reached":
+                return "plan limit"
+            case "workspace_owner_credits_depleted", "workspace_member_credits_depleted":
+                return "workspace credits used up"
+            case "workspace_owner_usage_limit_reached", "workspace_member_usage_limit_reached":
+                return "workspace usage limit"
             default:
-                return type
+                return type.replacingOccurrences(of: "_", with: " ")
         }
     }
 
