@@ -1825,6 +1825,25 @@ func processRunnerDrainsFastExitOutput(iteration: Int) async throws {
     #expect(PlanBranding.claudePriceEUR(subscriptionType: "team", rateLimitTier: nil) == nil)
 }
 
+@Test func completedDayBoundaryIsUTCMidnight() throws {
+    let formatter = ISO8601DateFormatter()
+    let lastSecond = try #require(formatter.date(from: "2027-01-01T23:59:59Z"))
+    let nextDay = try #require(formatter.date(from: "2027-01-02T00:00:00Z"))
+    #expect(DateRange.hasCompletedDay(since: "2027-01-01", now: lastSecond) == false)
+    #expect(DateRange.hasCompletedDay(since: "2027-01-01", now: nextDay) == true)
+    #expect(DateRange.hasCompletedDay(since: "2026-12-31", now: lastSecond) == true)
+}
+
+@Test func anthropicCostReportSkipsRequestOnFirstDayOfPeriod() async throws {
+    // Without the early return this would reach the network with a fake key and throw.
+    let now = try #require(ISO8601DateFormatter().date(from: "2027-01-01T09:37:37Z"))
+    let report = try await AnthropicOrgProvider.fetchOrgReport(
+        adminKey: "test", startDate: "2027-01-01", endDate: "2027-01-31", workspaceID: nil, now: now
+    )
+    #expect(report.isAwaitingFirstDay == true)
+    #expect(report.costRows.isEmpty == true)
+}
+
 @Test func anthropicCostReportAggregatesBilledCentsPerModel() throws {
     let page = """
         {"data":[{"starting_at":"2026-12-01T00:00:00Z","ending_at":"2026-12-02T00:00:00Z","results":[

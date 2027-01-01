@@ -70,17 +70,25 @@ public enum AnthropicOrgProvider {
 
     /// Reads billed USD from the Admin API `cost_report`, one row per model. Non-token costs (web search, code
     /// execution, sessions) carry no model and keep their description as label.
+    ///
+    /// The API cuts `ending_at` back to the start of the current UTC day and answers 400 when that leaves an empty
+    /// range, so a period without a finished day (the first of the month) returns early without a request.
     public static func fetchOrgReport(
         adminKey: String,
         startDate: String,
         endDate: String?,
         workspaceID: String?,
+        now: Date = Date(),
         pageCallback: ((Int) -> Void)? = nil
     ) async throws -> OrgUsageReport {
         let scope = workspaceID ?? "organization"
         var report = OrgUsageReport(provider: "Anthropic", scopeLabel: scope, startDate: startDate, endDate: endDate)
 
         let startingAt = try DateRange.startToRFC3339(start: startDate)
+        guard DateRange.hasCompletedDay(since: startDate, now: now) == true else {
+            report.isAwaitingFirstDay = true
+            return report
+        }
         var costURL = "\(Self.baseURL)/organizations/cost_report?starting_at=\(startingAt)&group_by[]=description&group_by[]=workspace_id&limit=31"
         if let endDate {
             let endingAt = try DateRange.inclusiveEndToRFC3339(end: endDate)

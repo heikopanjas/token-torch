@@ -17,7 +17,7 @@ Org-wide usage is the default in Settings. Scope Anthropic org billing to a work
 
 Display currency (USD/EUR), VAT deduction, provider order, and enable/disable are configured in **Settings → General**.
 
-Plan prices in EUR are the vendors' own euro list prices with VAT included, as on their German pricing pages (for example Claude Ultra €214.20 and ChatGPT Plus €23), not converted dollar prices. With **Automatically deduct VAT** on they show net. VAT is only deducted in EUR: US prices exclude tax, so with USD selected the checkbox is disabled and no dollar amount is reduced. Copilot bills in dollars only, so its price is converted. Anthropic org costs come from Anthropic's daily cost report, so today's costs can lag until the UTC day ends.
+Plan prices in EUR are the vendors' own euro list prices with VAT included, as on their German pricing pages (for example Claude Ultra €214.20 and ChatGPT Plus €23), not converted dollar prices. With **Automatically deduct VAT** on they show net. VAT is only deducted in EUR: US prices exclude tax, so with USD selected the checkbox is disabled and no dollar amount is reduced. Copilot bills in dollars only, so its price is converted. Anthropic org costs come from Anthropic's daily cost report, so today's costs appear only after the UTC day ends. On the first day of a month there are no costs to show yet.
 
 ## Requirements
 

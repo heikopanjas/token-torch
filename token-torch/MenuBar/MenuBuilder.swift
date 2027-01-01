@@ -230,7 +230,8 @@ final class MenuBuilder {
 
         let sorted = org.costRows.sorted { $0.costUSD > $1.costUSD }
         if sorted.isEmpty == true {
-            menu.addItem(UsageMenuItemViews.caption("No billed costs in this period."))
+            let message = org.isAwaitingFirstDay == true ? "Costs appear after the first UTC day ends." : "No billed costs in this period."
+            menu.addItem(UsageMenuItemViews.caption(message))
         }
         else {
             menu.addItem(UsageMenuItemViews.menuSpacer())

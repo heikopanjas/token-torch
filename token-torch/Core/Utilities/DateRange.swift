@@ -105,6 +105,11 @@ public enum DateRange {
         return "\(start)T00:00:00Z"
     }
 
+    /// Whether at least one full UTC day has passed since `start` (`yyyy-MM-dd`, which sorts chronologically).
+    public static func hasCompletedDay(since start: String, now: Date = Date()) -> Bool {
+        return start < Self.formatterString(from: now)
+    }
+
     public static func rfc3339DatePart(_ timestamp: String) -> String {
         timestamp.split(separator: "T", maxSplits: 1).first.map(String.init) ?? timestamp
     }
