@@ -137,18 +137,21 @@ public enum ClaudeQuotaProvider {
     public struct ClaudeResetGrant: Decodable, Sendable {
         public let resetsLeft: Double?
         public let endsAt: String?
+        /// True for a Fable reset, which refills only what Fable used. Claude Code tells them apart by this flag too.
+        public let givesBackWeekly: Bool?
 
-        public init(resetsLeft: Double? = nil, endsAt: String? = nil) {
+        public init(resetsLeft: Double? = nil, endsAt: String? = nil, givesBackWeekly: Bool? = nil) {
             self.resetsLeft = resetsLeft
             self.endsAt = endsAt
+            self.givesBackWeekly = givesBackWeekly
         }
 
         enum CodingKeys: String, CodingKey {
             case resetsLeft = "resets_left"
             case endsAt = "ends_at"
+            case givesBackWeekly = "gives_back_weekly"
         }
     }
-
 
     /// The `cedar_ember` block: one-off usage-limit reset grants (e.g. a model launch promo).
     public struct ClaudeResetGrants: Decodable, Sendable {
@@ -352,6 +355,7 @@ public enum ClaudeQuotaProvider {
     private static func resetGrantsNote(_ resetGrants: ClaudeResetGrants?, now: Date) -> QuotaNote? {
         guard let resetGrants, resetGrants.eligible == true else { return nil }
         var available = 0
+        var fableOnly = 0
         var soonestExpiry: Date?
         for grant in resetGrants.grants ?? [] {
             let resetsLeft = Int((grant.resetsLeft ?? 0).rounded(.down))
@@ -359,11 +363,14 @@ public enum ClaudeQuotaProvider {
             let endsAt = grant.endsAt.flatMap(QuotaHelpers.parseRFC3339UTC)
             if let endsAt, endsAt <= now { continue }
             available += resetsLeft
+            if grant.givesBackWeekly == true {
+                fableOnly += resetsLeft
+            }
             if let endsAt {
                 soonestExpiry = min(soonestExpiry ?? endsAt, endsAt)
             }
         }
-        return QuotaHelpers.rateLimitResetsNote(available: available, expiresAt: soonestExpiry)
+        return QuotaHelpers.rateLimitResetsNote(available: available, fableOnly: fableOnly, expiresAt: soonestExpiry)
     }
 
     /// Distinguishes a reached spend limit from a plain on/off state. A user's own opt-out reads as `disabled`, like the other providers.

@@ -1473,7 +1473,7 @@ func processRunnerDrainsFastExitOutput(iteration: Int) async throws {
         "rate_limit":{"allowed":false,"limit_reached":true,"primary_window":{"used_percent":100,"reset_at":1780254481},"secondary_window":{"used_percent":50,"reset_at":1780841281}},
         "code_review_rate_limit":{"primary_window":{"used_percent":10,"limit_window_seconds":604800,"reset_at":1780841281},"secondary_window":{"used_percent":5,"limit_window_seconds":18000,"reset_at":1780254481}},
         "credits":{"has_credits":true,"unlimited":true,"overage_limit_reached":true,"balance":"12.5"},
-        "spend_control":{"reached":true,"individual_limit":500},
+        "spend_control":{"reached":true,"individual_limit":{"limit":"500","used":"500","remaining":"0","used_percent":100,"reset_at":1780841281}},
         "rate_limit_reached_type":"secondary","promo":null}
         """
     let response = try JSONDecoder().decode(CodexQuotaProvider.ChatGptUsageResponse.self, from: Data(json.utf8))
@@ -1484,7 +1484,7 @@ func processRunnerDrainsFastExitOutput(iteration: Int) async throws {
     #expect(report.notes.contains { $0.label == "Unlimited credits" })
     #expect(report.notes.contains { $0.label == "Overage limit reached" })
     #expect(report.notes.contains { $0.label == "Spend control reached" })
-    #expect(report.notes.contains { $0.label == "Spend limit" })
+    #expect(report.windows.first { $0.label == "Spend limit" }?.usedPercent == 100)
     let fiveHourReview = try #require(report.windows.first { $0.label == "Code review (5h)" })
     let sevenDayReview = try #require(report.windows.first { $0.label == "Code review (7d)" })
     #expect(fiveHourReview.usedPercent == 5)
@@ -2369,6 +2369,49 @@ private func claudeRow(percent: Double, label: String = "5-hour limit") -> Cappe
     })
 }
 
+@Test func mapClaudeUsageMarksFableOnlyResets() throws {
+    // Grant shapes captured live on 2027-01-01 (Fable) and reported for a Team account (full reset).
+    let fable = #"{"id":"launch-2610-fable","resets_left":1,"ends_at":"2027-03-09T07:59:00+00:00","clears":["seven_day_overage_included"],"type":"full","gives_back_weekly":true}"#
+    let full = #"{"id":"full-reset-2611","resets_left":1,"clears":["five_hour","seven_day","seven_day_overage_included"],"type":"full","gives_back_weekly":false}"#
+    let now = try #require(QuotaHelpers.parseRFC3339UTC("2027-01-01T12:00:00Z"))
+    for (grants, expected) in [([fable, fable, fable], "3 available (Fable only)"), ([full, fable], "2 available (1 Fable only)"), ([full], "1 available")] {
+        let json = #"{"cedar_ember":{"eligible":true,"grants":["# + grants.joined(separator: ",") + "]}}"
+        let response = try JSONDecoder().decode(ClaudeQuotaProvider.ClaudeUsageResponse.self, from: Data(json.utf8))
+        let report = ClaudeQuotaProvider.mapUsage(response, subscriptionType: "max", now: now)
+        #expect(report.notes.first { $0.label == QuotaHelpers.rateLimitResetsLabel }?.value == expected)
+    }
+}
+
+@Test func mapCodexBusinessSpendLimit() throws {
+    // Live Business response published in JLor08/op-ai-gateway issue 195; the amounts are strings.
+    let json = """
+        {"plan_type":"business","rate_limit":null,"code_review_rate_limit":null,"additional_rate_limits":null,
+        "credits":{"has_credits":true,"unlimited":false,"overage_limit_reached":false,"balance":null,"approx_local_messages":null,"approx_cloud_messages":null},
+        "spend_control":{"reached":false,"individual_limit":{"source":"group_based_spend_controls","unit":"credit","limit":"6000","used":"60","remaining":"5940",
+          "used_percent":1,"remaining_percent":99,"reset_after_seconds":1938953,"reset_at":1793491200}},
+        "rate_limit_reached_type":null,"promo":null,"rate_limit_reset_credits":{"available_count":0,"applicable_available_count":0}}
+        """
+    let response = try JSONDecoder().decode(CodexQuotaProvider.ChatGptUsageResponse.self, from: Data(json.utf8))
+    let report = CodexQuotaProvider.mapUsage(response)
+    #expect(report.windows == [QuotaWindow(label: "Spend limit", usedPercent: 1, resetsAt: Date(timeIntervalSince1970: 1_793_491_200))])
+    #expect(report.notes.isEmpty == true)
+}
+
+@Test func mapCodexReadsReachedTypeObject() throws {
+    // Shape from OpenAI's Codex client: an object, not plain text.
+    let kinds = [
+        "rate_limit_reached": "plan limit",
+        "workspace_member_credits_depleted": "workspace credits used up",
+        "workspace_owner_usage_limit_reached": "workspace usage limit",
+        "something_new": "something new"
+    ]
+    for (kind, expected) in kinds {
+        let json = #"{"plan_type":"prolite","rate_limit_reached_type":{"type":"\#(kind)"}}"#
+        let response = try JSONDecoder().decode(CodexQuotaProvider.ChatGptUsageResponse.self, from: Data(json.utf8))
+        #expect(CodexQuotaProvider.mapUsage(response).notes == [QuotaNote(label: "Rate limit type", value: expected)])
+    }
+}
+
 @Test func mapClaudeUsageOmitsResetsNoteWithoutEligibleGrants() throws {
     for json in [#"{"cedar_ember":null}"#, #"{"cedar_ember":{"eligible":false,"ineligible_reason":"surface","grants":[{"resets_left":1}]}}"#] {
         let response = try JSONDecoder().decode(ClaudeQuotaProvider.ClaudeUsageResponse.self, from: Data(json.utf8))
@@ -2391,6 +2434,39 @@ private func claudeRow(percent: Double, label: String = "5-hour limit") -> Cappe
         let report = CodexQuotaProvider.mapUsage(response)
         #expect(report.notes.contains { $0.label == QuotaHelpers.rateLimitResetsLabel && $0.value == expected })
     }
+}
+
+@Test func mapCodexShowsSoonestResetCreditExpiry() throws {
+    let usageJSON = """
+        {"plan_type":"prolite","rate_limit_reset_credits":{"available_count":3,"applicable_available_count":0}}
+        """
+    let creditsJSON = """
+        {"available_count":3,"total_earned_count":5,"credits":[
+          {"id":"a","status":"available","expires_at":"2027-02-20T00:00:00Z"},
+          {"id":"b","status":"available","expires_at":"2027-02-10T12:00:00.123456Z"},
+          {"id":"c","status":"available","expires_at":null},
+          {"id":"d","status":"redeemed","expires_at":"2027-01-05T00:00:00Z"},
+          {"id":"e","status":"available","expires_at":"2026-12-31T00:00:00Z"}
+        ]}
+        """
+    let response = try JSONDecoder().decode(CodexQuotaProvider.ChatGptUsageResponse.self, from: Data(usageJSON.utf8))
+    let now = try #require(QuotaHelpers.parseRFC3339UTC("2027-01-01T12:00:00Z"))
+
+    func expiry(_ json: String?) throws -> Date? {
+        let list = try json.map { try JSONDecoder().decode(CodexQuotaProvider.ResetCreditList.self, from: Data($0.utf8)) }
+        let report = CodexQuotaProvider.mapUsage(response, resetCredits: list, now: now)
+        let note = try #require(report.notes.first { $0.label == QuotaHelpers.rateLimitResetsLabel })
+        #expect(note.value == "3 available")
+        return note.expiresAt
+    }
+
+    let soonest = try #require(try expiry(creditsJSON))
+    let expected = try #require(QuotaHelpers.parseRFC3339UTC("2027-02-10T12:00:00Z"))
+    #expect(abs(soonest.timeIntervalSince(expected)) < 1)
+    // A list fetched before or after a credit changed hands, an empty one, or none at all leaves the row bare.
+    #expect(try expiry(creditsJSON.replacingOccurrences(of: "\"available_count\":3", with: "\"available_count\":2")) == nil)
+    #expect(try expiry("{}") == nil)
+    #expect(try expiry(nil) == nil)
 }
 
 @Test func copilotQuotaLabelsIncludeOverageLimitOnlyWhenOverageEnabled() {
